@@ -101,17 +101,21 @@ _CONTROL = re.compile(r"[\x01-\x08\x0e-\x1a\x1c-\x1f]")  # not white space, NUL 
 # turns up in ordinary programs and pictures by chance, and a guard that blocks those is soon switched off.
 _BINARY_PATTERNS = [(name, pattern) for name, pattern in CREDENTIAL_PATTERNS if name != "assignment"]
 
+# A run of one-byte characters as UTF-16 and UTF-32 write them, in either byte order; no token is under 15 long.
+_WIDE_RUNS = [re.compile(pattern % rb"[\t\n\r\x20-\x7e\xa0-\xff]") for pattern in (
+    rb"(?:%s\0){15,}", rb"(?:\0%s){15,}", rb"(?:%s\0\0\0){15,}", rb"(?:\0\0\0%s){15,}")]
+
 
 def _text_of(data: bytes) -> Tuple[str, bool]:
-    """(the text to scan, whether the file is binary). UTF-16 and UTF-32 are known by their byte order mark, or
+    """(the text to scan, whether the file is binary). With a NUL, UTF-16 and UTF-32 are known by the mark, or
     by their NULs when all of it is ASCII or Latin-1. Any other file with a NUL byte is binary, unless the rest of it
     is plain UTF-8 text. A NUL is read as a space; bytes that are not UTF-8 are replaced, so a Latin-1 file is
     still read."""
+    if b"\0" not in data:
+        return data.decode("utf-8", errors="replace"), False
     for mark, encoding in _BOMS:
         if data.startswith(mark):
             return data.decode(encoding, errors="replace"), False
-    if b"\0" not in data:
-        return data.decode("utf-8", errors="replace"), False
     for half, encoding in ((data[1::2], "utf-16-le"), (data[::2], "utf-16-be")):
         if not half.strip(b"\0"):
             return data.decode(encoding, errors="replace").replace("\0", ""), False  # UTF-32 leaves a NUL in each
@@ -131,10 +135,13 @@ def _hits(text: str, rules: Sequence[Tuple[str, "re.Pattern[str]"]]) -> List[Tup
     return found
 
 
-def _binary_hits(data: bytes) -> List[str]:
-    """The rules a binary file meets, looked for in it as it is and without its NULs, which is how UTF-16 or UTF-32
-    text with no byte order mark reads."""
-    texts = [part.decode("utf-8", errors="replace") for part in (data, data.replace(b"\0", b""))]
+def _hidden_hits(data: bytes) -> List[str]:
+    """The token rules met by a file with NUL bytes when it is read by its bytes, whatever `_text_of` took it for: as
+    UTF-8, and as every run of ASCII or Latin-1 characters that has the NULs of UTF-16 or UTF-32 between them. That
+    finds a token in text with no byte order mark, beside any character, and in a file that mixes encodings."""
+    texts = [data.decode("utf-8", errors="replace")]
+    for wide in _WIDE_RUNS:
+        texts += [run.replace(b"\0", b"").decode("latin-1") for run in wide.findall(data)]
     return list(dict.fromkeys(name for text in texts for name, _line in _hits(text, _BINARY_PATTERNS)))
 
 
@@ -303,17 +310,21 @@ class _Scan:
             self._block("git", f"cannot read the staged {shown}: {_shown(self.scrub(_first_line(exc.stderr)))}")
             return
         text, binary = _text_of(data)
-        if binary:
-            for rule in _binary_hits(data):
-                self._block(rule, f"{shown} (in a binary file)")
-            return
+        hits = [] if binary else _hits(text, self._rules_for(path, data))
+        for rule, number in hits:
+            self._block(rule, f"{shown}:{number}")
+        if b"\0" in data:
+            for rule in _hidden_hits(data):
+                if rule not in {found for found, _number in hits}:
+                    self._block(rule, f"{shown} (a file with NUL bytes, so no line number)")
+
+    def _rules_for(self, path: str, data: bytes) -> List[Tuple[str, "re.Pattern[str]"]]:
         rules = list(CREDENTIAL_PATTERNS)  # credential shapes are looked for in every file, shipped or not
         if not self._as_shipped(path, data):  # the private and deny terms, in all but the template's own bytes
             rules += self.private
             if path != config.BRAIN_JSON:  # brain.json holds the deny list, which would match itself
                 rules += self.deny
-        for rule, number in _hits(text, rules):
-            self._block(rule, f"{shown}:{number}")
+        return rules
 
 
 def _first_line(text: str) -> str:
@@ -610,7 +621,8 @@ def _cases() -> List[Tuple[str, Callable[[_Lab], None]]]:
         *((rule, _credential_case(rule)) for rule in _PLANTED),
         ("assignment", _dotenv_case),
         ("github-token", _encoded_case(lambda text: text.encode("utf-16"))),
-        ("github-token", _encoded_case(lambda text: ("\u2019" + text).encode("utf-16-le"))),  # no byte order mark
+        *(("github-token", _encoded_case(lambda text, char=char, encoding=encoding: (char + text).encode(encoding)))
+          for char, encoding in (("\u2019", "utf-16-le"), ("\u2022", "utf-16-be"), ("\u4e2d", "utf-32-le"))),  # no mark
         ("github-token", _encoded_case(lambda text: text.encode("utf-8") + b"\0")),
         ("github-token", _encoded_case(lambda text: b"\x89\x01\0" + text.encode("utf-8"))),  # in a binary file
         ("deny-pattern", _deny_case),

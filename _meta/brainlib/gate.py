@@ -664,12 +664,48 @@ def _expand_glob(word: str, base: str) -> List[str]:
     return found
 
 
-def _split_options(args: List[str]) -> Tuple[List[str], List[str]]:
-    """(options, operands) of `args`; everything after `--` is an operand."""
-    if "--" in args:
-        at = args.index("--")
-        return args[:at], args[at + 1:]
-    return [a for a in args if a.startswith("-") and a != "-"], [a for a in args if not (a.startswith("-") and a != "-")]
+def _operands(args: List[str]) -> List[str]:
+    """The words of `args` that are not options; after `--` every word is one."""
+    at = args.index("--") if "--" in args else len(args)
+    return [arg for arg in args[:at] if arg == "-" or not arg.startswith("-")] + args[at + 1:]
+
+
+# What copies or links files, and its one-letter options that take a value.
+_COPIERS = {"cp": "tS", "mv": "tS", "ln": "tS", "install": "tSmog"}
+_LONG_OPTIONS = {"--target-directory": "t", "--suffix": "S", "--mode": "m", "--owner": "o", "--group": "g"}
+
+
+def _copy_operands(name: str, args: List[str]) -> Tuple[Optional[str], List[str]]:
+    """(the folder `-t` names, the operands) of a `cp`, `mv`, `ln` or `install`, read as GNU getopt does: options
+    anywhere before `--`, `-t` in a cluster (`-ft DIR`, `-tDIR`), and a long option cut short (`--target DIR`)."""
+    into: Optional[str] = None
+    operands: List[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            return into, operands + args[i:]
+        if arg == "-" or not arg.startswith("-"):
+            operands.append(arg)
+            continue
+        value: Optional[str] = None  # the value written in the same word, if any
+        if arg.startswith("--"):
+            word, equals, rest = arg.partition("=")
+            letter = next((short for full, short in _LONG_OPTIONS.items() if full.startswith(word)), "")
+            value = rest if equals else None
+        else:
+            at = next((k for k, flag in enumerate(arg) if k and flag in _COPIERS[name]), 0)
+            letter = arg[at] if at else ""
+            value = arg[at + 1:] or None
+        if not letter or letter not in _COPIERS[name]:
+            continue
+        if value is None and i < len(args):
+            value = args[i]
+            i += 1
+        if letter == "t":
+            into = value
+    return into, operands
 
 
 def _sed_targets(args: List[str]) -> List[str]:
@@ -757,8 +793,8 @@ def _after_chdir(words: List[str], here: Optional[str]) -> Optional[str]:
 
 
 def _command_targets(words: List[str]) -> List[_Target]:
-    """What one simple command writes: `tee` files, the destination of `cp`, `mv` and `ln` (which may be a
-    folder, existing or about to be made, so the sources count too) and the files of `sed -i`."""
+    """What one simple command writes: `tee` files, the destination of `cp`, `mv`, `ln` and `install`
+    (which may be a folder, existing or about to be made, so the sources count too) and the files of `sed -i`."""
     i = 0
     wrapped = False
     while i < len(words):
@@ -775,19 +811,14 @@ def _command_targets(words: List[str]) -> List[_Target]:
         return []
     name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
     if name == "tee":
-        return [_Target(operand) for operand in _split_options(args)[1]]
-    if name in ("cp", "mv", "ln"):
-        for position, arg in enumerate(args):  # GNU: the destination folder comes first with -t
-            if arg == "--":
-                break
-            if arg in ("-t", "--target-directory") and position + 1 < len(args):
-                rest = args[:position] + args[position + 2:]
-                return [_Target(args[position + 1], True, tuple(_split_options(rest)[1]))]
-            if arg.startswith("--target-directory="):
-                rest = args[:position] + args[position + 1:]
-                return [_Target(arg.split("=", 1)[1], True, tuple(_split_options(rest)[1]))]
-        operands = _split_options(args)[1]
-        return [_Target(operands[-1], True, tuple(operands[:-1]))] if len(operands) >= 2 else []
+        return [_Target(operand) for operand in _operands(args)]
+    if name == "install" and any(re.match(r"--directory$|-[^-tSmog]*d", arg) for arg in args):
+        return []  # it only makes folders
+    if name in _COPIERS:
+        into, operands = _copy_operands(name, args)
+        if into is None and len(operands) >= 2:
+            into = operands.pop()
+        return [_Target(into, True, tuple(operands))] if into else []
     if name == "sed":
         return [_Target(target) for target in _sed_targets(args)]
     return []
@@ -868,9 +899,9 @@ def _bash_targets(command: str) -> Tuple[List[_Target], bool]:
 
 def bash_targets(command: str) -> List[str]:
     """Files a shell command writes, as written: the targets of `>`, `>>`, `tee [-a]`, and the last
-    argument of `cp`, `mv`, `ln` and `sed -i`, after quotes and `{a,b}` groups are resolved. A quoted `>` is
-    text, not a redirection, and a comment hides the rest of its line. A heuristic on purpose: it catches
-    the tools one reaches for."""
+    argument of `cp`, `mv`, `ln`, `install` and `sed -i`, after quotes and `{a,b}` groups are resolved. A quoted
+    `>` is text, not a redirection, and a comment hides the rest of its line. A heuristic on purpose: it
+    catches the tools one reaches for."""
     return list(dict.fromkeys(str(target.word) for target in _bash_targets(command)[0]))
 
 

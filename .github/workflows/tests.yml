@@ -11,12 +11,15 @@ permissions:
 jobs:
   test:
     name: ${{ matrix.os }}, Python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          # setup-python has no 3.9 for the image behind ubuntu-latest. `os` stays, as the rules on main require a
+          # check with this job's name.
           - os: ubuntu-latest
+            runner: ubuntu-24.04
             python: "3.9"
           - os: ubuntu-latest
             python: "3.13"

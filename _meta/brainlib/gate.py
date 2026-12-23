@@ -891,7 +891,8 @@ def _command_targets(words: List[str]) -> List[_Target]:
 
 def _bash_targets(command: str) -> Tuple[List[_Target], str]:
     """What `command` writes, and why it is refused whatever it writes (TOO_DEEP or RECORDS), or ""."""
-    found: List[_Target] = []
+    # Each target once, with its sources: dicts, as ordered sets, since a command may name thousands of files.
+    found: Dict[Tuple[str, Optional[str], bool], Tuple[_Target, Dict[str, None]]] = {}
     refused: List[str] = []
     here: List[Optional[str]] = [""]  # where the command is now: see `_after_chdir`
 
@@ -899,13 +900,11 @@ def _bash_targets(command: str) -> Tuple[List[_Target], str]:
         if not target.word or target.word in ("<()", ">()"):  # a process substitution is an argument, not a file
             return
         target = target._replace(at=here[0])
-        for position, known in enumerate(found):
-            if (known.word, known.at, known.written) == (target.word, target.at, target.written):
-                found[position] = _Target(known.word, known.folder or target.folder,
-                                          known.sources + tuple(s for s in target.sources if s not in known.sources),
-                                          known.at, known.written)
-                return
-        found.append(target)
+        key = (target.word, target.at, target.written)
+        known, sources = found.get(key, (target, {}))
+        for source in target.sources:
+            sources.setdefault(source)
+        found[key] = (known._replace(folder=known.folder or target.folder), sources)
 
     def end_command(words: List[str], alone: bool = True) -> None:
         for target in _command_targets(words):
@@ -962,7 +961,8 @@ def _bash_targets(command: str) -> Tuple[List[_Target], str]:
 
     tokens, too_deep = _tokens(command)
     collect(tokens)
-    return found, TOO_DEEP if too_deep else "".join(refused[:1])
+    merged = [target._replace(sources=tuple(sources)) for target, sources in found.values()]
+    return merged, TOO_DEEP if too_deep else "".join(refused[:1])
 
 
 def bash_targets(command: str) -> List[str]:
@@ -1017,14 +1017,13 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
     roots = [os.path.normpath(os.path.abspath(str(root)))]
     if os.path.realpath(roots[0]) != roots[0]:
         roots.append(os.path.realpath(roots[0]))
-    found: List[Tuple[str, bool]] = []
+    found: Dict[Tuple[str, bool], None] = {}  # an ordered set
     reserved: List[str] = []
 
     def keep(entry: Tuple[str, bool]) -> None:
         if entry[0] in RESERVED:
             reserved.append(entry[0])
-        if entry not in found:
-            found.append(entry)
+        found.setdefault(entry)
 
     def keep_names(candidate: str, relative: str, written_as_folder: bool, may_be_folder: bool) -> None:
         if os.path.isdir(candidate):
@@ -1052,9 +1051,12 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
             names = [str(target.word)]
         if not target.written:
             for item in names:
-                item = os.path.join(here, os.path.expanduser(item.split("\0", 1)[0]))
-                parent, name = os.path.split(os.path.normpath(item))
-                real = os.path.join(os.path.realpath(parent), name)  # `rm alias` removes the link, not what it names
+                try:
+                    item = os.path.join(here, os.path.expanduser(item.split("\0", 1)[0]))
+                    parent, name = os.path.split(os.path.normpath(item))
+                    real = os.path.join(os.path.realpath(parent), name)  # `rm alias` removes the link, not its target
+                except (ValueError, OSError):
+                    continue
                 for relative in {_inside(path, top) for path in (os.path.join(parent, name), real) for top in roots}:
                     if relative == STATE_FOLDER or relative in RESERVED:
                         reserved.append(relative)
@@ -1104,7 +1106,7 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
                                     reserved.append(inner)
             except (ValueError, OSError):
                 continue
-    return found, refused or "".join(reserved[:1])
+    return list(found), refused or "".join(reserved[:1])
 
 
 # -- session state, waivers --------------------------------------------------------------------------
@@ -1233,8 +1235,9 @@ def _log_waiver(root: Path, event: str, skill: str, reason: str, path: str) -> N
     line = "\t".join(_log_field(field) for field in fields)
     target = Path(root) / WAIVER_LOG
     os.makedirs(str(target.parent), exist_ok=True)
+    cut_off = target.is_file() and not target.read_bytes().endswith(b"\n")  # by hand, say: start a line of its own
     with open(str(target), "a", encoding="utf-8", newline="\n") as handle:
-        handle.write(line + "\n")
+        handle.write(("\n" if cut_off else "") + line + "\n")
 
 
 def _log_run(root: Path, skill: str) -> None:

@@ -16,10 +16,13 @@ A pre-commit hook, installed by `new`, `adopt` and `init`, blocks a commit that 
 - a file over `max_file_kb` that is not in `large_file_allow`;
 - a path inside a nested git repo.
 
-Text is read as UTF-8, UTF-16 or UTF-32. A binary file (a picture, a program, a database) is searched
-only for private key headers and token prefixes: `password=` and your private terms are not looked for
-in it, because short words turn up there by chance. Nothing is unpacked, so what is inside a `.zip`,
-`.docx` or `.pdf` is not seen.
+Text is read as UTF-8, or as UTF-16 or UTF-32 when it starts with a byte order mark. A binary file (a
+picture, a program, a database) is searched only for private key headers and token prefixes:
+`password=` and your private terms are not looked for in it, because short words turn up there by
+chance. The guard also takes these for binary, so a password or a private term in them is missed:
+UTF-16 or UTF-32 text with no byte order mark that holds a character outside Latin-1 (a curly quote, a
+dash), and text with a NUL byte that also holds a control character or is not UTF-8. Nothing is
+unpacked, so what is inside a `.zip`, `.docx` or `.pdf` is not seen.
 
 Findings name the rule, file and line, never the value. A template file exactly as shipped (it
 matches `_meta/MANIFEST.sha256`) is exempt from the private-term and deny-pattern scan, since the

@@ -104,8 +104,9 @@ _BINARY_PATTERNS = [(name, pattern) for name, pattern in CREDENTIAL_PATTERNS if 
 
 def _text_of(data: bytes) -> Tuple[str, bool]:
     """(the text to scan, whether the file is binary). UTF-16 and UTF-32 are known by their byte order mark, or
-    by every other byte being NUL. Any other file with a NUL byte is binary, unless the rest of it is plain UTF-8
-    text. A NUL is read as a space; bytes that are not UTF-8 are replaced, so a Latin-1 file is still read."""
+    by their NULs when all of it is ASCII or Latin-1. Any other file with a NUL byte is binary, unless the rest of it
+    is plain UTF-8 text. A NUL is read as a space; bytes that are not UTF-8 are replaced, so a Latin-1 file is
+    still read."""
     for mark, encoding in _BOMS:
         if data.startswith(mark):
             return data.decode(encoding, errors="replace"), False
@@ -113,7 +114,7 @@ def _text_of(data: bytes) -> Tuple[str, bool]:
         return data.decode("utf-8", errors="replace"), False
     for half, encoding in ((data[1::2], "utf-16-le"), (data[::2], "utf-16-be")):
         if not half.strip(b"\0"):
-            return data.decode(encoding, errors="replace"), False
+            return data.decode(encoding, errors="replace").replace("\0", ""), False  # UTF-32 leaves a NUL in each
     text = data.decode("utf-8", errors="replace")
     return text.replace("\0", " "), "\ufffd" in text or _CONTROL.search(text) is not None
 
@@ -128,6 +129,13 @@ def _hits(text: str, rules: Sequence[Tuple[str, "re.Pattern[str]"]]) -> List[Tup
                 seen.add(name)
                 found.append((name, number))
     return found
+
+
+def _binary_hits(data: bytes) -> List[str]:
+    """The rules a binary file meets, looked for in it as it is and without its NULs, which is how UTF-16 or UTF-32
+    text with no byte order mark reads."""
+    texts = [part.decode("utf-8", errors="replace") for part in (data, data.replace(b"\0", b""))]
+    return list(dict.fromkeys(name for text in texts for name, _line in _hits(text, _BINARY_PATTERNS)))
 
 
 def _compile(rule: str, source: str, patterns: List[str]) -> Tuple[List[Tuple[str, "re.Pattern[str]"]], List[Finding]]:
@@ -296,7 +304,7 @@ class _Scan:
             return
         text, binary = _text_of(data)
         if binary:
-            for rule in dict.fromkeys(name for name, _line in _hits(text, _BINARY_PATTERNS)):
+            for rule in _binary_hits(data):
                 self._block(rule, f"{shown} (in a binary file)")
             return
         rules = list(CREDENTIAL_PATTERNS)  # credential shapes are looked for in every file, shipped or not
@@ -602,6 +610,7 @@ def _cases() -> List[Tuple[str, Callable[[_Lab], None]]]:
         *((rule, _credential_case(rule)) for rule in _PLANTED),
         ("assignment", _dotenv_case),
         ("github-token", _encoded_case(lambda text: text.encode("utf-16"))),
+        ("github-token", _encoded_case(lambda text: ("\u2019" + text).encode("utf-16-le"))),  # no byte order mark
         ("github-token", _encoded_case(lambda text: text.encode("utf-8") + b"\0")),
         ("github-token", _encoded_case(lambda text: b"\x89\x01\0" + text.encode("utf-8"))),  # in a binary file
         ("deny-pattern", _deny_case),

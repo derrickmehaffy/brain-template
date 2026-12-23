@@ -164,6 +164,10 @@ last refusal. Use it when a refusal is a surprise: the skill most often ran in a
     `sh -c`): only the writers named above are;
   - after a `cd` the gate cannot read (`cd "$X"`, `cd -`, `cd $(...)`), a relative target in the rest
     of that command is not checked (an absolute one is); a plain `cd <path>` is followed;
+  - a `$(...)` or backticks in the body of a here-document whose delimiter is not quoted: the shell runs
+    them, the gate skips the body;
+  - a link to a folder above `.brain` that the same command then writes through (`ln -s . a; ... > a/.brain/...`);
+    in a later command the link is there to follow, and the write is refused;
   - `exec 3<> file`, which opens the file for writing on a descriptor;
   - case-insensitive filesystems: a rule's path matches case-sensitively, so `Docs/Practices/x.md`
     is not `docs/practices/x.md` to the gate while the disk treats them as one;

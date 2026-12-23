@@ -181,6 +181,7 @@ MAX_EXPANSIONS = 128  # alternatives one word may brace-expand to
 MAX_BRACE_WORD = 4096  # a longer word, or one with more than MAX_BRACE_GROUPS braces, is taken literally
 MAX_BRACE_GROUPS = 64
 MAX_NESTING = 32  # `$(` inside `$(`: a command nested deeper than this is refused, since it cannot be checked
+RECORDS = "a command that runs gate record, which only the hook may"
 TOO_DEEP = f"a command nested more than {MAX_NESTING} levels deep"
 # A skill the person starts by typing `/<skill>` may load without a Skill tool call, which the gate never sees.
 SLASH_HINT = ("If the person started the skill by typing /<skill>, invoke it once with the Skill tool so the gate "
@@ -822,24 +823,41 @@ def _after_chdir(words: List[str], here: Optional[str]) -> Optional[str]:
     return None if here is None else os.path.join(here, path)
 
 
-def _command_targets(words: List[str]) -> List[_Target]:
-    """What one simple command writes: `tee` files, the destination of `cp`, `mv`, `ln` and `install`
-    (which may be a folder, existing or about to be made, so the sources count too) and the files of `sed -i`."""
+def _program(words: List[str]) -> List[str]:
+    """`words` from the name of the program that runs: `then cp a b`, `! cp a b`, `X=1 sudo -n cp a b`."""
     i = 0
     wrapped = False
     while i < len(words):
         word = words[i]
         name = word.rsplit("/", 1)[-1]
         if word in _RESERVED:
-            pass  # `then cp a b`, `{ cp a b`, `! cp a b`: the command is what follows
+            pass
         elif _ASSIGNMENT.match(word) or name in _WRAPPERS:
             wrapped = wrapped or name in _WRAPPERS
         elif not (wrapped and word.startswith("-")):
             break
         i += 1
-    if i >= len(words):
+    return words[i:]
+
+
+def _records_a_run(words: List[str]) -> bool:
+    """Whether one simple command is `_meta/brain gate record`, on its own or through python. Only the words that
+    run count: the same words in a quoted text or as another program's arguments are none of the gate's business."""
+    words = _program(words)
+    if words and re.match(r"python[0-9.]*$", words[0].rsplit("/", 1)[-1]):
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            words = words[1:]
+    return bool(words) and words[0].rsplit("/", 1)[-1] == "brain" and words[1:3] == ["gate", "record"]
+
+
+def _command_targets(words: List[str]) -> List[_Target]:
+    """What one simple command writes: `tee` files, the destination of `cp`, `mv`, `ln` and `install`
+    (which may be a folder, existing or about to be made, so the sources count too) and the files of `sed -i`."""
+    words = _program(words)
+    if not words:
         return []
-    name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
+    name, args = words[0].rsplit("/", 1)[-1], words[1:]
     if name == "tee":
         return [_Target(operand) for operand in _operands(args)]
     if name == "install" and any(re.match(r"--directory$|-[^-tSmog]*d", arg) for arg in args):
@@ -854,9 +872,10 @@ def _command_targets(words: List[str]) -> List[_Target]:
     return []
 
 
-def _bash_targets(command: str) -> Tuple[List[_Target], bool]:
-    """What `command` writes, and whether some part of it is nested too deep to read."""
+def _bash_targets(command: str) -> Tuple[List[_Target], str]:
+    """What `command` writes, and why it is refused whatever it writes (TOO_DEEP or RECORDS), or ""."""
     found: List[_Target] = []
+    refused: List[str] = []
     here: List[Optional[str]] = [""]  # where the command is now: see `_after_chdir`
 
     def add(target: _Target) -> None:
@@ -874,6 +893,8 @@ def _bash_targets(command: str) -> Tuple[List[_Target], bool]:
     def end_command(words: List[str], alone: bool = True) -> None:
         for target in _command_targets(words):
             add(target)
+        if _records_a_run(words):
+            refused.append(RECORDS)
         if alone:  # in a pipeline or in the background a `cd` moves a subshell, not this one
             here[0] = _after_chdir(words, here[0])
 
@@ -924,7 +945,7 @@ def _bash_targets(command: str) -> Tuple[List[_Target], bool]:
 
     tokens, too_deep = _tokens(command)
     collect(tokens)
-    return found, too_deep
+    return found, TOO_DEEP if too_deep else "".join(refused[:1])
 
 
 def bash_targets(command: str) -> List[str]:
@@ -959,20 +980,20 @@ def targets(payload: Any, root: Path) -> List[Tuple[str, bool]]:
     return _targets(payload, root)[0]
 
 
-def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], bool]:
-    """`targets(payload, root)`, and whether the call's command is nested too deep to read."""
+def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
+    """`targets(payload, root)`, and why the call is refused whatever it writes, or ""."""
     if not isinstance(payload, dict) or not isinstance(payload.get("tool_input"), dict):
-        return [], False
+        return [], ""
     tool_input = payload["tool_input"]
     named = [tool_input.get(key) for key in ("file_path", "notebook_path")]
     raw = [_Target(value) for value in named if isinstance(value, str) and value]
     command = tool_input.get("command")
-    too_deep = False
+    refused = ""
     if isinstance(command, str) and command:
-        written, too_deep = _bash_targets(command)
+        written, refused = _bash_targets(command)
         raw += written
     if not raw:
-        return [], too_deep
+        return [], refused
     cwd = payload.get("cwd")
     base = os.path.abspath(cwd if isinstance(cwd, str) and cwd else os.getcwd())
     roots = [os.path.normpath(os.path.abspath(str(root)))]
@@ -1039,7 +1060,7 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], bool]:
                                 keep_names(os.path.join(candidate, name), f"{relative}/{name}", False, may_be_folder)
             except (ValueError, OSError):
                 continue
-    return found, too_deep
+    return found, refused
 
 
 # -- session state, waivers --------------------------------------------------------------------------
@@ -1226,6 +1247,11 @@ def _reserved_refusal(rel: str) -> Dict[str, Any]:
                  f"_meta/brain gate waive, and only on the person's express say-so. No skill run opens this path.")
 
 
+def _record_refusal() -> Dict[str, Any]:
+    return _deny("skill gate: `gate record` is the hook that notes a skill Claude Code really ran, so running it as "
+                 "a command is refused. Invoke the skill with the Skill tool and the hook records it.")
+
+
 def _too_deep_refusal() -> Dict[str, Any]:
     return _deny(f"skill gate: this is {TOO_DEEP} ($(...) or <(...) inside one another), too deep for the gate "
                  f"to see what it writes, so it is refused. Split it into smaller commands, keeping intermediate "
@@ -1325,11 +1351,11 @@ def check(root: Path, payload: Any) -> Optional[Dict[str, Any]]:
     satisfied; the waiver files are refused unconditionally.
     """
     root = Path(root)
-    found, too_deep = _targets(payload, root)
-    if too_deep:  # fail closed: what it writes cannot be seen, and no skill run or waiver changes that
+    found, refused = _targets(payload, root)
+    if refused:  # no skill run or waiver changes these; too deep fails closed, as what it writes cannot be seen
         state_path = _state_path(root, _session_id(payload))
-        _remember_refusal(state_path, _read_state(state_path), "", [], TOO_DEEP)
-        return _too_deep_refusal()
+        _remember_refusal(state_path, _read_state(state_path), "", [], refused)
+        return _too_deep_refusal() if refused == TOO_DEEP else _record_refusal()
     if not found:
         return None
     for rel, _exists in found:
@@ -1434,7 +1460,7 @@ def _format_status(info: Dict[str, Any]) -> List[str]:
     else:
         lines.append("waiver: none")
     if refusal and not refusal.get("skills") and refusal.get("why") not in (None, _RESERVED_WHY):
-        lines.append(f"last refusal: {refusal['why']} ({refusal.get('time', '?')})")  # a command nested too deep
+        lines.append(f"last refusal: {refusal['why']} ({refusal.get('time', '?')})")  # TOO_DEEP, RECORDS
     elif refusal and not refusal.get("skills"):
         lines.append(f"last refusal: {refusal.get('path', '?')} is reserved for gate waive ({refusal.get('time', '?')})")
     elif refusal:

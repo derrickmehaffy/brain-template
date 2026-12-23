@@ -644,6 +644,11 @@ def _brace_expand(word: str) -> List[str]:
     return [word]
 
 
+def _spelling(word: str) -> Tuple[str, str]:
+    """`word` with its mask, to compare by: `'a*'` and `a*` are equal as text, but only one is a glob."""
+    return str(word), getattr(word, "mask", "")
+
+
 def _has_glob(word: str) -> bool:
     mask = getattr(word, "mask", "")  # only words out of a command have one: a tool's own path is literal
     return len(mask) == len(word) and any(char in "*?[" and mask[k] == "0" for k, char in enumerate(word))
@@ -859,6 +864,13 @@ def _records_a_run(words: List[str]) -> bool:
     return bool(words) and words[0].rsplit("/", 1)[-1] == "brain" and words[1:3] == ["gate", "record"]
 
 
+def _contents(folder: str) -> _Word:
+    """`folder/.`, still with the mask of `folder`."""
+    word = _Word(folder + "/.")
+    word.mask = getattr(folder, "mask", "1" * len(folder)) + "11"
+    return word
+
+
 def _command_targets(words: List[str]) -> List[_Target]:
     """What one simple command writes: `tee` files, the destination of `cp`, `mv`, `ln` and `install`
     (which may be a folder, existing or about to be made, so the sources count too) and the files of `sed -i`.
@@ -880,7 +892,7 @@ def _command_targets(words: List[str]) -> List[_Target]:
         touched = operands if name in ("mv", "ln") else []
         if name == "ln":  # a symlink's relative target is read from the folder the link is in
             touched = touched + [os.path.join(where, o) for o in operands for where in (into, os.path.dirname(into))]
-        return ([_Target(into, True, tuple(o + "/." if whole else o for o in operands))]
+        return ([_Target(into, True, tuple(_contents(o) if whole else o for o in operands))]
                 + [_Target(o, written=False) for o in touched])
     if name == "rm":
         return [_Target(operand, written=False) for operand in _operands(args)]
@@ -892,7 +904,7 @@ def _command_targets(words: List[str]) -> List[_Target]:
 def _bash_targets(command: str) -> Tuple[List[_Target], str]:
     """What `command` writes, and why it is refused whatever it writes (TOO_DEEP or RECORDS), or ""."""
     # Each target once, with its sources: dicts, as ordered sets, since a command may name thousands of files.
-    found: Dict[Tuple[str, Optional[str], bool], Tuple[_Target, Dict[str, None]]] = {}
+    found: Dict[Tuple[Any, ...], Tuple[_Target, Dict[Tuple[str, str], str]]] = {}
     refused: List[str] = []
     here: List[Optional[str]] = [""]  # where the command is now: see `_after_chdir`
 
@@ -900,10 +912,10 @@ def _bash_targets(command: str) -> Tuple[List[_Target], str]:
         if not target.word or target.word in ("<()", ">()"):  # a process substitution is an argument, not a file
             return
         target = target._replace(at=here[0])
-        key = (target.word, target.at, target.written)
+        key = (_spelling(target.word), target.at, target.written)
         known, sources = found.get(key, (target, {}))
         for source in target.sources:
-            sources.setdefault(source)
+            sources.setdefault(_spelling(source), source)
         found[key] = (known._replace(folder=known.folder or target.folder), sources)
 
     def end_command(words: List[str], alone: bool = True) -> None:
@@ -961,7 +973,7 @@ def _bash_targets(command: str) -> Tuple[List[_Target], str]:
 
     tokens, too_deep = _tokens(command)
     collect(tokens)
-    merged = [target._replace(sources=tuple(sources)) for target, sources in found.values()]
+    merged = [target._replace(sources=tuple(sources.values())) for target, sources in found.values()]
     return merged, TOO_DEEP if too_deep else "".join(refused[:1])
 
 

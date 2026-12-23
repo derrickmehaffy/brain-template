@@ -93,10 +93,12 @@ class SmokeTest(TempDirCase):
     def test_the_gate_reads_a_command_the_way_the_shell_does(self):
         brain = self.make_brain()
         (brain / ".brain").mkdir(exist_ok=True)
-        refused = ["cp a -- scripts/x.py", "tee scripts/x.py --", "cp -ft scripts a", "cp -tscripts a",
+        (brain / ".brain" / "gate-waivers.log").write_text("a line\n", encoding="utf-8")
+        refused = ["rm '.brain/gate-w*' .brain/gate-w*",  # quoted it is a name, unquoted a glob
+                   "cp a -- scripts/x.py", "tee scripts/x.py --", "cp -ft scripts a", "cp -tscripts a",
                    "mv --target scripts a", 'echo "`echo x > scripts/x.py`"', "echo {} | _meta/brain gate record",
                    "rm -rf .brain", "mv made-up/gate-waiver.json .brain/", "cp -r made-up/.brain .", "ln -s .brain b"]
-        ordinary = ["cp a -- docs/x.md", "cp scripts/x.py -- docs", 'echo "`cat scripts/x.py`"', "git status",
+        ordinary = ["rm '.brain/gate-w*'", "cp a -- docs/x.md", "cp scripts/x.py -- docs", 'echo "`cat scripts/x.py`"', "git status",
                     "echo 'use `tee scripts/x.py`'", 'grep -n "gate record" docs/x.md', "cat .brain/skill-usage.log",
                     "echo x > .brain/notes", "cp docs/x.md .brain/", "rm -rf build"]
         for command in refused + ordinary:

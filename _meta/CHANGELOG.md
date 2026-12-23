@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.3 — 2026-12-22
+
+- landed: 2026-12-22-gate-record-can-be-faked — a Bash call that runs `_meta/brain gate record` is refused: only the hook notes a skill run. Text that mentions the command is not affected.
+- landed: 2026-12-22-gate-waiver-folder-is-not-reserved — replacing, moving, removing or linking to `.brain` is refused, as writing the waiver or its log already was; other files in it can still be read and written. A waiver counts only while the log ends on it as armed, so one armed by `gate waive` works as before.
+- landed: 2026-12-22-gate-drops-words-before-double-dash — `cp SRC -- DEST`, `cp SRC DEST --` and `tee FILE --` are checked like the same commands without `--`.
+- landed: 2026-12-22-gate-misses-target-directory-spellings — `-tDIR`, `-ft DIR` and a shortened `--target-directory` are read as GNU does, for `cp`, `mv`, `ln` and now `install` too. A copy into the brain's own folder (`cp x/.mcp.json .`) is checked by the name it creates.
+- landed: 2026-12-22-gate-misses-backticks-in-double-quotes — a write in backticks inside double quotes is checked like one in `$(...)`.
+- landed: 2026-12-22-secret-scan-skips-files-with-a-nul-byte — the pre-commit guard reads UTF-16 and UTF-32 text, and text with a stray NUL byte, in full. Other binary files are searched for private key headers and token prefixes only, so pictures and programs do not set it off by chance.
+- landed: 2026-12-22-allowed-doctor-runs-repo-code — the settings allow `doctor --quick` and `doctor --brief` without asking; a plain `doctor`, which runs the scripts' tests, asks.
+- Existing brains: the first `update` brings the code, but an update writes the settings with the code it started with. Commit it, then run `update` once more: that takes out `Bash(_meta/brain doctor:*)` and leaves your own rules alone. `doctor` warns until then. To keep that rule, put it in `.claude/settings.local.json`.
+
 ## 0.4.2 — 2026-11-03
 
 - A brain's own mods move to `.claude/mods/<prefix>-<name>/`, Claude's own space, linked as before from `.claude/skills/`. A top-level `mods/` folder belongs to the person again: it is never read or linted as one of the brain's mods, and the managed `.gitignore` block no longer saves it (`!/mods/` is gone), so adopting a folder that already has a `mods/` neither blocks the first commit nor starts saving what is in it. The gate rule for `brain-write-mod` moves to `.claude/mods/<prefix>-*/**`.

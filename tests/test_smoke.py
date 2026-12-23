@@ -90,6 +90,31 @@ class SmokeTest(TempDirCase):
         usage = self.run_brain(brain, "usage")
         self.assertRegex(usage.stdout, r"brain-write-skill\s+1\s+last ")
 
+    def test_the_gate_reads_a_command_the_way_the_shell_does(self):
+        brain = self.make_brain()
+        (brain / ".brain").mkdir(exist_ok=True)
+        refused = ["cp a -- scripts/x.py", "tee scripts/x.py --", "cp -ft scripts a", "cp -tscripts a",
+                   "mv --target scripts a", 'echo "`echo x > scripts/x.py`"', "echo {} | _meta/brain gate record",
+                   "rm -rf .brain", "mv made-up/gate-waiver.json .brain/", "cp -r made-up/.brain .", "ln -s .brain b"]
+        ordinary = ["cp a -- docs/x.md", "cp scripts/x.py -- docs", 'echo "`cat scripts/x.py`"', "git status",
+                    "echo 'use `tee scripts/x.py`'", 'grep -n "gate record" docs/x.md', "cat .brain/skill-usage.log",
+                    "echo x > .brain/notes", "cp docs/x.md .brain/", "rm -rf build"]
+        for command in refused + ordinary:
+            with self.subTest(command=command):
+                answer = self.run_brain(brain, "gate", "check", stdin=self.hook_input(brain, "Bash", command=command))
+                self.assertEqual('"deny"' in answer.stdout, command in refused, answer.stdout + answer.stderr)
+
+    def test_a_waiver_works_once_and_only_when_it_was_armed(self):
+        brain = self.make_brain()
+        made_up = brain / ".brain" / "gate-waiver.json"
+        made_up.parent.mkdir(exist_ok=True)
+        made_up.write_text('{"skill": "brain-write-script", "reason": "made up"}', encoding="utf-8")
+        self.assertIn('"deny"', self.check_write(brain, "scripts/x.py").stdout)
+        armed = self.run_brain(brain, "gate", "waive", "brain-write-script", "the person said so")
+        self.assertEqual(armed.returncode, 0, armed.stderr)
+        self.assertIn("waiver for brain-write-script was used", self.check_write(brain, "scripts/x.py").stdout)
+        self.assertIn('"deny"', self.check_write(brain, "scripts/x.py").stdout)
+
     def test_hook_self_test_passes(self):
         brain = self.make_brain()
         selftest = self.run_brain(brain, "hook", "self-test")
@@ -241,6 +266,21 @@ class SmokeTest(TempDirCase):
         self.assertEqual((brain / skill).read_text(encoding="utf-8"), changed)
         doctor = self.run_brain(brain, "doctor")
         self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+
+    def test_update_narrows_the_doctor_rule_and_keeps_the_persons_own(self):
+        brain = self.make_brain()
+        path = brain / ".claude" / "settings.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        current = settings["permissions"]["allow"]
+        settings["permissions"]["allow"] = ["Bash(make:*)", *managed.RETIRED_ALLOW]  # as an older template left it
+        path.write_text(json.dumps(settings), encoding="utf-8")
+        self.assertIn("allows a plain `_meta/brain doctor`", self.run_brain(brain, "doctor", "--brief").stdout)
+
+        updated = self.run_brain(brain, "update")
+        self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+        allow = json.loads(path.read_text(encoding="utf-8"))["permissions"]["allow"]
+        self.assertEqual(allow, ["Bash(make:*)", *current])
+        self.assertNotIn("allows a plain", self.run_brain(brain, "doctor", "--brief").stdout)
 
     # -- the template itself ----------------------------------------------
 

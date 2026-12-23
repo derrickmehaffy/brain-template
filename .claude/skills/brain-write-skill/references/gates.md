@@ -140,7 +140,9 @@ wants through without it, and it is theirs to give:
 - It is one-shot: the next write the gate would refuse for that skill goes through, the use is
   announced as a system message and logged to `.brain/gate-waivers.log`, and the waiver is gone.
   Arming a new one replaces one that was never used.
-- The waiver file and its log are refused to every tool call; only `gate waive` writes them.
+- The waiver file and its log are refused to every tool call; only `gate waive` writes them. So is
+  replacing, moving, removing or linking to `.brain`, their folder; its other files are free. A waiver
+  the log does not end on as `armed` is ignored, so arm it again if the log was cleared.
 
 `_meta/brain gate status` prints the latest session's id, what ran in it, any armed waiver and the
 last refusal. Use it when a refusal is a surprise: the skill most often ran in another session.
@@ -152,22 +154,22 @@ last refusal. Use it when a refusal is a surprise: the skill most often ran in a
 - **Not a review.** It knows that a skill ran in this session, not that its steps were followed or
   that the output is right. The checks and a real run cover that.
 - **Not complete.** It sees Write and Edit, and the usual shell writes: redirections, `tee`, `cp`,
-  `mv`, `sed -i`. Known gaps, where a write to a ruled path goes through unseen:
+  `mv`, `ln`, `install`, `sed -i`. Known gaps, where a write to a ruled path goes through unseen:
   - a target held in a variable or a substitution (`$VAR`, `${...}`, `$(...)`), since the gate reads
     the command's text and never runs it;
   - a command passed as a string to `bash -c` or `eval`;
   - a program that opens the file itself: python, `perl -pi`, `sed` run from a script;
   - any other program that writes a file is not recognised (for example `dd of=`, `rsync`,
-    `curl -o`, `patch`, `truncate`, `touch`, `install`, `xargs`, `find -exec`, `git checkout --`,
+    `curl -o`, `patch`, `truncate`, `touch`, `xargs`, `find -exec`, `git checkout --`,
     `sh -c`): only the writers named above are;
   - after a `cd` the gate cannot read (`cd "$X"`, `cd -`, `cd $(...)`), a relative target in the rest
     of that command is not checked (an absolute one is); a plain `cd <path>` is followed;
   - `exec 3<> file`, which opens the file for writing on a descriptor;
-  - a backtick substitution inside double quotes;
   - case-insensitive filesystems: a rule's path matches case-sensitively, so `Docs/Practices/x.md`
     is not `docs/practices/x.md` to the gate while the disk treats them as one;
   - run-state forgery: which skills ran is kept in `$XDG_RUNTIME_DIR/brain-gate` when that is a
-    folder the person owns, else in the OS temporary folder, and a shell can write there.
+    folder the person owns, else in the OS temporary folder, and a shell can write there. A command
+    that runs `gate record`, the hook's own, is refused, but not when another program starts it.
 
   One case is the opposite of a gap: a command nested more than 32 levels deep (`$(` inside `$(`
   and so on) cannot be read, so the gate refuses it outright.

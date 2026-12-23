@@ -242,6 +242,20 @@ def _ansi_c(command: str, i: int) -> Tuple[str, int, bool]:
     return "".join(out).split("\0", 1)[0], i + 1, i < n
 
 
+def _quoted_ticks(command: str, i: int) -> Tuple[str, int]:
+    """The command in the backticks that open at `command[i]` inside double quotes, as bash runs it (a backslash
+    before a backtick, `$`, `"` or another backslash is dropped), and the index after them; -1 when they never close."""
+    out: List[str] = []
+    n = len(command)
+    i += 1
+    while i < n and command[i] != "`":
+        if command[i] == "\\" and command[i + 1:i + 2] in ("`", "$", "\\", '"'):
+            i += 1
+        out.append(command[i])
+        i += 1
+    return "".join(out), i + 1 if i < n else -1
+
+
 Token = Tuple[str, bool, bool]  # (text, is_operator, attached)
 
 
@@ -372,8 +386,9 @@ def _scan(source: _Source, i: int, depth: int = 0) -> Tuple[List[Token], int]:
 
     A call with `depth` above 0 reads the inside of a `$(...)` or `<(...)` and stops after its closing
     parenthesis; each substitution is scanned by such a call, with its own quotes, comments, here-documents
-    and `case` patterns (whose `)` closes nothing), whether it stands in a command or inside double quotes,
-    and hangs on the word it belongs to (`_Word.subs`). Deeper than MAX_NESTING, `source.too_deep` is set.
+    and `case` patterns (whose `)` closes nothing), whether it stands in a command or inside double quotes
+    (there also one in backticks), and hangs on the word it belongs to (`_Word.subs`). Deeper than MAX_NESTING,
+    `source.too_deep` is set.
 
     Quotes and backslashes are resolved, so a quoted `>` is a word and not a redirection; `$'...'` is
     decoded and `$"..."` is a double-quoted string; a comment (a `#` that starts a word, outside `${...}`;
@@ -422,6 +437,20 @@ def _scan(source: _Source, i: int, depth: int = 0) -> Tuple[List[Token], int]:
             return -1
         inner, after = source.nested(start, depth + 1)
         subs.append(inner)
+        return after
+
+    def ticks_in_quotes(start: int) -> int:
+        """`substitution` for the backticks that open at `start` inside double quotes. Their text is read as a
+        command of its own, once its backslashes are resolved."""
+        text, after = _quoted_ticks(command, start)
+        if after < 0:
+            return -1
+        if depth >= MAX_NESTING:
+            source.too_deep = True
+            return -1
+        inner = _Source(text)
+        subs.append(_scan(inner, 0, depth + 1)[0])
+        source.too_deep = source.too_deep or inner.too_deep
         return after
 
     while i < n:
@@ -536,9 +565,10 @@ def _scan(source: _Source, i: int, depth: int = 0) -> Tuple[List[Token], int]:
                     i = source.arithmetic_end(i + 2)
                     word.extend("$(())")
                     flags.extend("11111")
-                elif command.startswith("$(", i):
-                    after = substitution(i + 2)  # its own quotes, comments, here-documents
-                    text = "$()" if after >= 0 else "$"
+                elif command[i] == "`" or command.startswith("$(", i):
+                    # its own quotes, comments, here-documents
+                    after = ticks_in_quotes(i) if command[i] == "`" else substitution(i + 2)
+                    text = "$()" if after >= 0 else command[i]
                     word.extend(text)
                     flags.extend("1" * len(text))
                     i = after if after >= 0 else i + 1

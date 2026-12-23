@@ -20,10 +20,12 @@ _KINDS = {
 
 DENY = ["Read(./.env)", "Read(./.env.*)"]
 # Commands that only read, allowed so a person is not asked to approve a health check. Never `gate waive`, `update`
-# or anything else that writes: those keep their prompt.
+# or anything else that writes: those keep their prompt. So does a plain `doctor`, which runs the scripts' tests.
 ALLOW = [f"Bash(_meta/brain {command}:*)" for command in (
-    "doctor", "lint", "routing show", "gate status", "practices search", "practices lint", "upstream list", "usage",
-    "env-sync --list", "route")]
+    "doctor --quick", "doctor --brief", "lint", "routing show", "gate status", "practices search", "practices lint",
+    "upstream list", "usage", "env-sync --list", "route")]
+# Entries an older template added and this one takes out again. The match is exact, so a rule of the person's stays.
+RETIRED_ALLOW = ["Bash(_meta/brain doctor:*)"]
 HOOK_CMD = '"$CLAUDE_PROJECT_DIR/_meta/brain" gate {}'  # quoted: the project folder may contain a space
 START_CMD = '"$CLAUDE_PROJECT_DIR/_meta/brain" doctor --brief'
 PRE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Bash"
@@ -133,8 +135,9 @@ def _group(matcher: str, command: str) -> Dict[str, Any]:
 
 def merge_settings(existing: Dict[str, Any]) -> Dict[str, Any]:
     """`existing` (the parsed `.claude/settings.json`) with the `.env` deny entries, the read-only allow entries and
-    the template hooks set: deny and allow entries added once, every older template hook dropped, `PreToolUse` -> `gate check`,
-    `PostToolUse` -> `gate record` and `SessionStart` -> `doctor --brief` added. Everything else is kept.
+    the template hooks set: deny and allow entries added once, retired allow entries and older template hooks
+    dropped, `PreToolUse` -> `gate check`, `PostToolUse` -> `gate record` and `SessionStart` -> `doctor --brief`
+    added. Everything else is kept.
     Pure: `existing` is not modified."""
     _expect(existing, dict, "the file")
     result = copy.deepcopy(existing)
@@ -146,6 +149,7 @@ def merge_settings(existing: Dict[str, Any]) -> Dict[str, Any]:
     deny.extend(entry for entry in DENY if entry not in deny)
     allow = permissions.setdefault("allow", [])
     _expect(allow, list, "'permissions.allow'")
+    allow[:] = [entry for entry in allow if entry not in RETIRED_ALLOW]
     allow.extend(entry for entry in ALLOW if entry not in allow)
 
     hooks = result.setdefault("hooks", {})

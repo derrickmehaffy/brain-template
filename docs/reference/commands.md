@@ -15,7 +15,7 @@ None of them prints a secret.
 | `adopt DIR --name N --prefix P` | Turn a folder that already holds work into a brain. Never moves, renames, overwrites or deletes a file; stops before the first commit. |
 | `init --name N --prefix P` | Turn a copy of the template (a clone, a download, "Use this template") into a brain, in place. `--keep-guides` keeps the template's guides and reference in `docs/`. |
 | `update` | Pull the template's committed changes into this brain. Refuses, rather than merges, when you edited a file the template owns. `--from`, `--ref`, `--dry-run`. |
-| `doctor` | The read-only health check: one `ok`, `WARN` or `BLOCK` line per check; exit 1 if anything blocks. `--quick` skips the slow checks; `--brief` is the session-start form. |
+| `doctor` | The read-only health check: one `ok`, `WARN` or `BLOCK` line per check; exit 1 if anything blocks. `--quick` skips the slow checks, the scripts' tests among them; `--brief` is the session-start form. |
 
 `new`, `adopt` and `init` all take `--description`, `--private TERM` (repeatable: a name that must
 never be committed), `--python` and `--packages {stdlib-only,allowed}` for the brain's scripts, and

@@ -76,7 +76,8 @@ Claude then:
 
 - **"Do you trust this folder?"**: yes, it is yours.
 - **Permission requests** for commands Claude wants to run. During setup they start with
-  `_meta/brain` or `git`; you can allow them. Health checks are pre-approved and never ask.
+  `_meta/brain` or `git`; you can allow them. The quick health check is pre-approved and never asks;
+  the full one also runs the brain's own script tests, so it asks.
 - **A request to approve an MCP server**, later, when the brain connects to another app. Approve
   the ones you asked for.
 

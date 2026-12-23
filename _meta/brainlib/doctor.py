@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
-from . import config, envsync, gitutil, globs, hook, inbox, lint, manifest, paths, practices
+from . import config, envsync, gitutil, globs, hook, inbox, lint, managed, manifest, paths, practices
 from .config import Config
 from .report import BLOCK, BROKEN, GAP, OK, WARN, Finding, emit, exit_code
 from .skills import skills_dir
@@ -321,6 +321,10 @@ def _settings(root: Path, cfg: Config) -> List[Finding]:
     lost = [entry for entry in ("Read(./.env)", "Read(./.env.*)") if not isinstance(deny, list) or entry not in deny]
     if lost:
         found.append(_warn("settings", f"does not deny {_names(lost)}, so .env can be read; run brain-setup"))
+    allow = permissions.get("allow") if isinstance(permissions, dict) else None
+    if any(entry in managed.RETIRED_ALLOW for entry in (allow if isinstance(allow, list) else [])):
+        found.append(_warn("settings", "allows a plain `_meta/brain doctor` without asking, and that runs the scripts' "
+                                       "tests; commit what is pending, then run _meta/brain update to narrow the rule"))
     for event, verb in (("PreToolUse", "check"), ("PostToolUse", "record")):
         if not _wires(settings, event, r"gate\s+" + verb):
             found.append(_warn("settings", f"{event} does not run `_meta/brain gate {verb}`, so skills can be "

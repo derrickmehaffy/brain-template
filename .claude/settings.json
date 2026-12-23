@@ -5,7 +5,8 @@
       "Read(./.env.*)"
     ],
     "allow": [
-      "Bash(_meta/brain doctor:*)",
+      "Bash(_meta/brain doctor --quick:*)",
+      "Bash(_meta/brain doctor --brief:*)",
       "Bash(_meta/brain lint:*)",
       "Bash(_meta/brain routing show:*)",
       "Bash(_meta/brain gate status:*)",

@@ -14,7 +14,8 @@ a few checks, written for any kind of brain. Changes that keep it that way are t
 
 ## Setting up
 
-Python 3.9 or newer and git, on macOS or Linux (on Windows, inside WSL).
+Python 3.9 or newer and git, on macOS, Linux or Windows (there, Git for Windows; run the commands
+below in Git Bash, with `py -3` where they say `python3`).
 
 ```bash
 git clone https://github.com/derrickmehaffy/brain-template.git
@@ -32,8 +33,9 @@ ignored and never committed. The hook is the pre-commit privacy guard every brai
   reads when you work on it with Claude.
 - The `brain-*` skills ship to every brain. Edit them through the `brain-write-skill` skill: with
   Claude Code, the skill gate refuses a skill file until it has run.
-- Harness code in `_meta/brainlib/` uses the standard library only, runs on Python 3.9+, macOS and
-  Linux, and holds no absolute or home path.
+- Harness code in `_meta/brainlib/` uses the standard library only, runs on Python 3.9+, macOS,
+  Linux and Windows, and holds no absolute or home path. Anything the three answer differently
+  goes in `_meta/brainlib/oscompat.py`, never in a platform test elsewhere.
 - Write for any brain: nothing specific to one organisation, product, person or machine.
 - A change brains should receive gets an entry in [_meta/CHANGELOG.md](_meta/CHANGELOG.md), which
   `update` shows to every brain that pulls it.
@@ -54,7 +56,7 @@ new route a person takes, not for every branch of the code.
 
 - One scope per commit, with a short, imperative subject: `meta(<area>)`, `skill(<name>)`,
   `docs(<area>)` or `test(<area>)`.
-- Open pull requests against `main`. CI runs the tests on Linux and macOS, and a pull request
+- Open pull requests against `main`. CI runs the tests on Linux, macOS and Windows, and a pull request
   merges (squash or rebase) once they pass; `main` takes no force-push.
 
 ## Licence

@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from . import config, envsync, gitutil, hook, install, inventory, managed, manifest, paths
+from . import config, envsync, gitutil, hook, install, inventory, managed, manifest, oscompat, paths
 from .report import BLOCK, OK, WARN, Finding, emit
 
 _EXPECTED = (install.InstallError, managed.ManagedError, hook.HookError, config.ConfigError, gitutil.GitError, OSError)
@@ -60,8 +60,9 @@ def add_arguments(parser) -> None:
     parser.add_argument("--name", required=True, help="the brain's name")
     parser.add_argument("--prefix", required=True, help="the prefix of the brain's own skills (e.g. lab for lab-*)")
     parser.add_argument("--description", default="", help="one line on what the brain is for")
-    parser.add_argument("--python", default="python3", metavar="PATH",
-                        help="the interpreter the brain's scripts and tests run with (default: python3)")
+    parser.add_argument("--python", default=oscompat.default_python(), metavar="PATH",
+                        help="the interpreter the brain's scripts and tests run with (default: python3; on Windows py, or python "
+                             "without the py launcher)")
     parser.add_argument("--packages", choices=config.PACKAGE_POLICIES, default="stdlib-only",
                         help="whether the brain's scripts may use packages (default: stdlib-only)")
     parser.add_argument("--private", action="append", default=[], metavar="PATTERN",

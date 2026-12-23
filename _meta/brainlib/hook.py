@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import config, gitutil, globs, manifest, paths
+from . import config, gitutil, globs, manifest, oscompat, paths
 from .config import Config
 from .report import BLOCK, BROKEN, OK, Finding, emit, exit_code
 
@@ -542,7 +542,7 @@ class _Lab:
     def write(self, rel: str, text: str) -> None:
         target = self.root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        oscompat.write_text(target, text)
 
     def stage(self, rel: str, text: str) -> None:
         self.write(rel, text)
@@ -678,7 +678,7 @@ def self_test() -> List[str]:
     finally:
         os.environ.update(saved)
         if base is not None:
-            shutil.rmtree(str(base), ignore_errors=True)
+            oscompat.rmtree(str(base), ignore_errors=True)
     return failures
 
 

@@ -52,6 +52,17 @@ class TempDirCase(unittest.TestCase):
         self.env = env
         self._counter = 0
 
+    def can_link(self) -> bool:
+        """Whether this account may make a symbolic link: always on POSIX; on Windows only with Developer Mode
+        or administrator rights."""
+        probe = self.tmp / "link-probe"
+        try:
+            os.symlink("os-tmp", str(probe), target_is_directory=True)
+        except OSError:
+            return False
+        os.unlink(str(probe))
+        return True
+
     # -- running things ---------------------------------------------------
 
     def run_brain(self, root, *args, stdin=None, cwd=None) -> subprocess.CompletedProcess:

@@ -69,7 +69,7 @@ turns it into a fix, so the same mistake does not happen twice.
 > own. The licence for the harness and the `brain-*` skills travels in `_meta/LICENSE`.
 
 **Never used git or a terminal?** [Start here](docs/guides/start-here.md) walks through every click,
-and Claude does the technical parts. You need macOS or Linux (on Windows, inside WSL), Claude Code,
+and Claude does the technical parts. You need macOS, Linux or Windows, Claude Code,
 Python 3.9+ and git; Claude checks for the last two and helps install them.
 
 ## Things to say

@@ -10,8 +10,8 @@ A new brain has no domain skills at all. It grows through eight **meta skills** 
 scripts and facts the same way every time ([Skills](skills.md)), and it pulls later improvements from
 the template without merge conflicts ([Updates and upstream](updates-and-upstream.md)).
 
-**Requirements:** Python 3.9+ (standard library only, no packages) and `git`, on macOS or Linux (on
-Windows, inside WSL).
+**Requirements:** Python 3.9+ (standard library only, no packages) and `git`, on macOS, Linux or Windows
+(there: Git for Windows, and Python from python.org with its `py` launcher; WSL is not needed).
 
 ## Three ways in
 

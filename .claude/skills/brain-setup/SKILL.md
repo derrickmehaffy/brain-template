@@ -36,8 +36,10 @@ Run these yourself and handle each in plain words before any question about the 
 
 - `python3 --version` (3.9 or newer) and `git --version`. Missing on a Mac: run `xcode-select
   --install` and tell them a box will offer to install the developer tools: click Install and wait.
-  On Linux: the package manager, with their password typed by them. On Windows outside WSL: stop, and
-  say a brain needs WSL there.
+  On Linux: the package manager, with their password typed by them.
+- **On Windows** (no WSL needed): read `references/windows.md` now and follow it in place of the two
+  lines around this one. `python3` there is often a placeholder that runs nothing, and mods need one
+  Windows switch, Developer Mode, which it walks the person through or lets them skip.
 - `_meta/brain` not executable (a download can lose that): `chmod +x _meta/brain`.
 - `git config --global user.name` and `user.email`. If either is empty, ask: "What name and email
   should label the brain's saved history? They stay on this computer unless you back it up online."

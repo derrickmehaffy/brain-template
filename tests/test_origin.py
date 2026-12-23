@@ -11,7 +11,6 @@ is checked before it is staged.
 from __future__ import annotations
 
 import os
-import pwd
 import re
 import unittest
 from typing import Iterator, List, Tuple
@@ -77,7 +76,13 @@ class OriginCase(TempDirCase):
 
     def test_no_home_paths(self):
         # The real home from the password database: tests redirect HOME, so Path.home() could be a temp folder.
-        home = pwd.getpwuid(os.getuid()).pw_dir.rstrip("/")
+        # Windows has no password database; its home comes from the user's profile, which no test redirects.
+        try:
+            import pwd
+        except ImportError:
+            home = os.path.expanduser("~").rstrip("\\/")
+        else:
+            home = pwd.getpwuid(os.getuid()).pw_dir.rstrip("/")
         if len(home) < 4:
             self.skipTest("the home folder is too short to tell a home path from any other path")
         pattern = re.compile(re.escape(home) + r"(?![A-Za-z0-9_])")

@@ -1,12 +1,21 @@
-#!/usr/bin/env python3
-"""Single entry point for the brain harness: `_meta/brain <command> ...`."""
+#!/bin/sh
+''':'
+# Read twice. The shell runs the lines down to the closing quotes and hands the file to Python; Python sees
+# those lines as one string and starts below them. On Windows (Git for Windows supplies this shell) `python3`
+# is often the Microsoft Store placeholder, which runs nothing, so the `py` launcher is asked first.
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*)
+    if command -v py >/dev/null 2>&1; then exec py -3 -X utf8 "$0" "$@"; fi
+    exec python -X utf8 "$0" "$@" ;;
+esac
+exec python3 "$0" "$@"
+'''
+# Single entry point for the brain harness: `_meta/brain <command> ...`. In PowerShell or cmd, which read no
+# first line, the same thing is `_meta\brain.cmd <command> ...`.
 # No `from __future__` import and no f-string here: an old Python must get as far as the version check.
 import os
 import sys
 
-if sys.platform == "win32":
-    sys.exit("brain: on Windows a brain runs inside WSL (Windows Subsystem for Linux): open the brain's folder "
-             "from WSL and start Claude Code there.")
 if sys.version_info < (3, 9):
     sys.exit("brain: this needs Python 3.9 or newer, and this computer's python3 is {}. Install a newer "
              "Python 3 (python.org), then try again.".format(sys.version.split()[0]))

@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import stat
 import sys
 import tempfile
@@ -23,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import changelog, config, gitutil, install, managed, manifest, paths, upstream
+from . import changelog, config, gitutil, install, managed, manifest, oscompat, paths, upstream
 from .report import WARN, Finding, emit
 
 _EXPECTED = (install.InstallError, managed.ManagedError, config.ConfigError, gitutil.GitError, OSError)
@@ -196,7 +195,7 @@ def _same(path: Path, data: bytes, mode: int) -> bool:
     """Whether `path` is a regular file holding `data` with the executable bit `mode` has."""
     try:
         info = os.stat(str(path))
-        if not stat.S_ISREG(info.st_mode) or bool(info.st_mode & 0o111) != bool(mode & 0o111):
+        if not stat.S_ISREG(info.st_mode) or not oscompat.same_exec_bit(info, mode):
             return False
         return path.read_bytes() == data
     except OSError:
@@ -312,7 +311,7 @@ def _remove(root: Path, removed: List[str]) -> None:
     for rel in sorted(folders - _KEEP_DIRS, key=lambda f: f.count("/"), reverse=True):
         folder = root / rel
         if folder.is_dir() and not folder.is_symlink() and not _holds_shipped(root, folder):
-            shutil.rmtree(str(folder))
+            oscompat.rmtree(str(folder))
 
 
 def _blocking(plan: Plan) -> bool:

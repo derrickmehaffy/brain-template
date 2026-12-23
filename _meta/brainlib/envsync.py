@@ -17,13 +17,12 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import paths
+from . import oscompat, paths
 
 KEY_RE = r"^[A-Za-z_][A-Za-z0-9_]*$"
 _KEY = re.compile(KEY_RE)  # always used with fullmatch: `$` alone would let a trailing newline through
@@ -138,13 +137,14 @@ def add(root: Path, name: str) -> List[str]:
 def open_in_editor(path: Path) -> str:
     """Open `path` in the desktop's text editor, without reading it; return what opened it, or "" when nothing
     could (no desktop opener on this machine)."""
-    if sys.platform == "darwin":
-        command = ["open", "-t", str(path)]  # -t: the default text editor, whatever the file's name
-    elif shutil.which("xdg-open"):
-        command = ["xdg-open", str(path)]
-    else:
+    command = oscompat.text_editor_command(path)
+    if not command:
         return ""
     try:
+        if oscompat.WINDOWS:  # Notepad stays open until the person closes it: start it and do not wait
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            return command[0]
         subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=30, check=True)
     except (OSError, subprocess.SubprocessError):

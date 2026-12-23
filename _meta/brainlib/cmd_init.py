@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-from . import config, gitutil, hook, install, managed, manifest, paths
+from . import config, gitutil, hook, install, managed, manifest, oscompat, paths
 from .report import WARN, Finding, emit
 
 # What a copy of the template holds that a brain never does (spec §3). Relative to the root, `/`-separated; a path
@@ -62,8 +62,9 @@ def add_arguments(parser) -> None:
     parser.add_argument("--name", required=True, help="the brain's name")
     parser.add_argument("--prefix", required=True, help="the prefix of the brain's own skills (e.g. lab for lab-*)")
     parser.add_argument("--description", default="", help="one line on what the brain is for")
-    parser.add_argument("--python", default="python3", metavar="PATH",
-                        help="the interpreter the brain's scripts and tests run with (default: python3)")
+    parser.add_argument("--python", default=oscompat.default_python(), metavar="PATH",
+                        help="the interpreter the brain's scripts and tests run with (default: python3; on Windows py, or python "
+                             "without the py launcher)")
     parser.add_argument("--packages", choices=config.PACKAGE_POLICIES, default="stdlib-only",
                         help="whether the brain's scripts may use packages (default: stdlib-only)")
     parser.add_argument("--private", action="append", default=[], metavar="PATTERN",
@@ -451,7 +452,7 @@ def _dry_run(root: Path, plan: _Plan, mode: str, present: List[str], written: Li
 def _remove(root: Path, rel: str) -> None:
     target = root / rel
     if target.is_dir() and not target.is_symlink():
-        shutil.rmtree(str(target))
+        oscompat.rmtree(str(target))
     else:
         os.unlink(str(target))
 
@@ -480,7 +481,7 @@ def _start_history(root: Path, mode: str) -> None:
         install.git_init(root)
         configured = str(gitutil.git(root, "config", "--get", "core.hooksPath", check=False)).strip()
         if configured:
-            shutil.rmtree(str(root / ".git"))
+            oscompat.rmtree(str(root / ".git"))
             if mode == MOVE:
                 os.rename(str(root / HISTORY_DIR), str(root / ".git"))
                 if made_brain_dir:
@@ -520,11 +521,11 @@ def _list_kept_guides(target: Path, raw: dict) -> None:
     online = f" The latest are online at {source}." if source else ""
     index = target / "docs" / "README.md"
     text = index.read_text(encoding="utf-8")
-    index.write_text(text.rstrip("\n") + "\n\nKept from the template at setup, until you ask Claude to remove them:\n\n"
-                     "- `guides/`: the template's guides: setting up, the four shapes of brain, things to say."
-                     f"{online}\n- `images/`: the guides' pictures\n"
-                     "- `reference/`: how the harness works: commands, the gate, the guard, updates\n",
-                     encoding="utf-8")
+    kept = ("\n\nKept from the template at setup, until you ask Claude to remove them:\n\n"
+            "- `guides/`: the template's guides: setting up, the four shapes of brain, things to say."
+            f"{online}\n- `images/`: the guides' pictures\n"
+            "- `reference/`: how the harness works: commands, the gate, the guard, updates\n")
+    oscompat.write_text(index, text.rstrip("\n") + kept)
 
 
 def _git_detail(exc: gitutil.GitError) -> str:
@@ -564,7 +565,7 @@ def _rehearse(root: Path, mode: str, plan: _Plan, present: List[str], args, mess
     except (_Undone, *_EXPECTED) as exc:
         return str(exc)
     finally:
-        shutil.rmtree(str(scratch), ignore_errors=True)
+        oscompat.rmtree(str(scratch), ignore_errors=True)
     return None
 
 

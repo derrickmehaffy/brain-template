@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
-from . import config, envsync, gitutil, globs, hook, inbox, lint, managed, manifest, paths, practices
+from . import config, envsync, gitutil, globs, hook, inbox, lint, managed, manifest, oscompat, paths, practices
 from .config import Config
 from .report import BLOCK, BROKEN, GAP, OK, WARN, Finding, emit, exit_code
 from .skills import skills_dir
@@ -89,7 +89,7 @@ def _guarded(subject: str, check: Callable[[], List[Finding]]) -> List[Finding]:
 
 def _tools(root: Path, cfg: Optional[Config]) -> List[Finding]:
     python = _python_command(root, cfg)
-    wanted = [("git", "git"), ("python3", "python3")]
+    wanted = [("git", "git")] + [(name, name) for name in oscompat.interpreter_names()]
     if python != "python3":
         wanted.append((f"scripts.python '{cfg.python if cfg is not None else python}'", python))
     found: List[Finding] = []
@@ -285,7 +285,7 @@ def _hook(root: Path, cfg: Config) -> List[Finding]:
     if not ours and not calls:
         return [_block("hook", "the pre-commit hook does not run the guard: have it call "
                                "`_meta/brain hook pre-commit`, or move it aside and run _meta/brain hook install")]
-    if not os.access(str(target), os.X_OK):
+    if not oscompat.is_executable(target):
         return [_block("hook", "the pre-commit hook is not executable, so git ignores it: chmod +x it")]
     return [_ok("hook", "pre-commit guard installed" if ours else "pre-commit hook calls the guard")]
 
@@ -366,8 +366,9 @@ def _env(root: Path, cfg: Config) -> List[Finding]:
     found: List[Finding] = []
     env = root / envsync.ENV
     if env.exists():
-        mode = stat.S_IMODE(os.stat(str(env)).st_mode)
-        if mode != 0o600:
+        info = os.stat(str(env))
+        mode = stat.S_IMODE(info.st_mode)
+        if not oscompat.private_mode_ok(info, 0o600):
             found.append(_warn(".env", f"mode is {mode:o}, not 600: run chmod 600 .env"))
     try:
         missing = [name for name, state in envsync.statuses(root) if state == "missing"]

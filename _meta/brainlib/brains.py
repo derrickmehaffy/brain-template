@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from . import config, inbox, paths
+from . import config, inbox, oscompat, paths
 
 KEY = "brains"
 
@@ -122,7 +122,7 @@ def _handoff(root: Path, cfg: config.Config, args) -> int:
     if not path.exists():
         header = root / inbox.HEADER
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(header.read_text(encoding="utf-8") if header.is_file() else "# Inbox\n", encoding="utf-8")
+        oscompat.write_text(path, header.read_text(encoding="utf-8") if header.is_file() else "# Inbox\n")
     source = str(cfg.raw.get("name") or root.name)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(inbox.entry_text(source, title, body, datetime.date.today()))

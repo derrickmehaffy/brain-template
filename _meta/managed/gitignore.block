@@ -1,5 +1,6 @@
 /*
 !/.gitignore
+!/.gitattributes
 !/brain.json
 !/CLAUDE.md
 !/README.md

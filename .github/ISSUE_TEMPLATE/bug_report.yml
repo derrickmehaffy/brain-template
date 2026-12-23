@@ -30,6 +30,6 @@ body:
     id: platform
     attributes:
       label: Platform
-      description: macOS, a Linux distribution or WSL; the Python version; the Claude Code desktop app or CLI.
+      description: macOS, a Linux distribution, Windows or WSL; the Python version; the Claude Code desktop app or CLI.
     validations:
       required: true

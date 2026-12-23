@@ -23,6 +23,8 @@ class ModsCase(TempDirCase):
 
     def setUp(self) -> None:
         super().setUp()
+        if not self.can_link():
+            self.skipTest("this Windows account may not make links (turn on Developer Mode), and a mod is a link")
         self.root = self.tmp / "brain"
         (self.root / "_meta").mkdir(parents=True)
         shutil.copytree(str(MODKIT), str(self.root / "_meta" / "modkit"))

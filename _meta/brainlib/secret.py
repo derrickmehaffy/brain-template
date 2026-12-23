@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List
 
-from . import envsync, paths
+from . import envsync, oscompat, paths
 
 OP_PREFIX = "op://"
 OP_TIMEOUT = 120  # seconds `op read` gets, a 1Password unlock prompt included
@@ -134,7 +134,7 @@ def run(args) -> int:
         print(f"secret: {exc}", file=sys.stderr)
         return 1
     try:
-        os.execvpe(command[0], command, {**os.environ, **values})
+        return oscompat.replace_process(command, {**os.environ, **values})
     except OSError as exc:
         print(f"secret: cannot run {command[0]} ({exc.strerror or type(exc).__name__})", file=sys.stderr)
         return 127

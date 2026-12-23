@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Dict, List
 
+from . import oscompat
+
 MANIFEST_PATH = "_meta/MANIFEST.sha256"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -50,7 +52,7 @@ def write(root, relpaths: List[str]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     scratch = target.with_name(target.name + ".tmp")
     try:
-        scratch.write_text(text, encoding="utf-8")
+        oscompat.write_text(scratch, text)
         os.replace(str(scratch), str(target))
     finally:
         if scratch.exists():

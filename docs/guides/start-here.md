@@ -16,8 +16,11 @@ change, so nothing it learns is lost and any change can be undone.
 
 ## What you need
 
-- **A Mac or a Linux computer.** On Windows, a brain works only inside WSL (Windows Subsystem for
-  Linux); on Windows alone it does not work yet.
+- **A Mac, a Linux computer or a Windows PC.** On Windows a brain runs as it is, with Git for
+  Windows and Python from python.org; WSL (Windows Subsystem for Linux) works too and is not needed.
+  One extra on Windows: add-on panels for Claude Code ("mods") need a Windows switch called
+  Developer Mode. Setup checks it, explains it and walks you through it, and you can skip it:
+  nothing else in a brain needs it.
 - **Claude Code**: the Code tab of the Claude desktop app (it needs a paid Claude plan), or the
   `claude` command in a terminal if you prefer one.
 - **git and Python 3.9 or newer.** Claude checks for both and helps with anything missing. On a Mac,

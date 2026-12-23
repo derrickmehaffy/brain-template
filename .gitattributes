@@ -1,0 +1,4 @@
+# One line ending everywhere. Git for Windows otherwise checks text out with Windows endings, which breaks the
+# first line of `_meta/brain` and makes every shipped file differ from `_meta/MANIFEST.sha256`.
+* text=auto eol=lf
+*.cmd text eol=crlf

@@ -22,6 +22,7 @@ SKELETON_DIR = "_meta/skeleton/"
 # Stored under other names so a skeleton file never acts on the template repo itself.
 SKELETON_RENAMES = {
     "gitignore": ".gitignore",
+    "gitattributes": ".gitattributes",
     "env.example": ".env.example",
     "claude-settings.json": ".claude/settings.json",
     "mcp.json": ".mcp.json",

@@ -21,7 +21,10 @@ It is the wrong thing when you want Claude to follow steps (that is a skill), re
 practice) or reach a system (a script or an MCP server). Ask for those instead.
 
 You need Claude Code 2.1.287 or newer in a terminal, or the Code tab of the desktop app. The
-desktop app runs no plugins in a WSL session, so on Windows use `claude` in the WSL terminal. The
+desktop app runs no plugins in a WSL session, so in WSL use `claude` in its terminal. On Windows
+without WSL a mod needs Developer Mode switched on (Settings > System > For developers), because a
+mod is reached through a link and Windows lets an ordinary account make one only then; `_meta/brain
+mods ready` says whether yours may, and setup walks you through the switch. The
 VS Code extension draws panes from version 2.1.299, and `claude -p` runs a mod's hooks but draws
 nothing. Not sure? Ask "Can this computer run mods?"
 

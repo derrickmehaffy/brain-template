@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import unittest
 
 from tests.helpers import TEMPLATE_ROOT, TempDirCase  # first: puts <template>/_meta on sys.path
@@ -55,6 +56,9 @@ class SmokeTest(TempDirCase):
         brain = self.make_brain()
         doctor = self.run_brain(brain, "doctor")
         self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        # What the harness writes keeps one line ending on every system, or git reports files nobody edited.
+        for written in ("_meta/MANIFEST.sha256", "brain.json", ".claude/settings.json", "CLAUDE.md"):
+            self.assertNotIn(b"\r", (brain / written).read_bytes(), written)
         shipped = skill_names(TEMPLATE_ROOT, "brain-")
         self.assertTrue(shipped)
         self.assertEqual(skill_names(brain, "brain-"), shipped)
@@ -148,16 +152,20 @@ class SmokeTest(TempDirCase):
         (brain / ".env").write_text(f"LAB_PLAIN={ENV_VALUE}\nLAB_REF=op://vault/item/field\n", encoding="utf-8")
         tools = self.tmp / "fake tools"
         tools.mkdir()
-        op = tools / "op"  # stands in for 1Password's CLI
-        op.write_text('#!/bin/sh\n[ "$3" = "op://vault/item/field" ] && printf "%s" "from-op-' + "7" * 8 + '"\n',
-                      encoding="utf-8")
-        op.chmod(0o755)
+        if os.name == "nt":  # stands in for 1Password's CLI: a batch file there, a shell script elsewhere
+            (tools / "op.cmd").write_text('@echo off\r\nif "%~3"=="op://vault/item/field" <nul set /p="from-op-'
+                                          + "7" * 8 + '"\r\nexit /b 0\r\n', encoding="ascii", newline="")
+        else:
+            op = tools / "op"
+            op.write_text('#!/bin/sh\n[ "$3" = "op://vault/item/field" ] && printf "%s" "from-op-' + "7" * 8
+                          + '"\n', encoding="utf-8")
+            op.chmod(0o755)
         self.env = {**self.env, "PATH": f"{tools}{os.pathsep}{self.env.get('PATH', '')}"}
         child = ("import os, sys; ok = os.environ['LAB_PLAIN'] == sys.argv[1] and "
                  "os.environ['LAB_REF'] == 'from-op-' + '7' * 8; print('match' if ok else 'differ')")
-        ran = self.run_brain(brain, "secret", "run", "LAB_PLAIN,LAB_REF", "python3", "-c", child, ENV_VALUE)
+        ran = self.run_brain(brain, "secret", "run", "LAB_PLAIN,LAB_REF", sys.executable, "-c", child, ENV_VALUE)
         self.assertEqual((ran.returncode, ran.stdout.strip()), (0, "match"), ran.stderr)
-        missing = self.run_brain(brain, "secret", "run", "LAB_ABSENT", "true")
+        missing = self.run_brain(brain, "secret", "run", "LAB_ABSENT", sys.executable, "-c", "")
         self.assertEqual(missing.returncode, 1)
         self.assertIn("LAB_ABSENT is not set", missing.stderr)
         self.assertNotIn(ENV_VALUE, missing.stdout + missing.stderr)
@@ -294,6 +302,23 @@ class SmokeTest(TempDirCase):
         self.assertEqual(lint.stdout.strip().splitlines()[-1], "lint: 0 broken, 0 gap, 0 orphan", lint.stdout)
         synced = self.run_brain(template, "routing", "sync", "--check")
         self.assertEqual(synced.returncode, 0, synced.stdout + synced.stderr)
+
+    def test_the_launcher_starts_the_way_a_hook_starts_it(self):
+        # Every other test starts the harness with this Python; a hook, and git's pre-commit shim, start the
+        # file itself, so its first lines have to find a Python that runs, on Windows too.
+        import shutil
+
+        shell = shutil.which("sh")
+        if shell is None:
+            self.skipTest("no sh on PATH (on Windows, Git for Windows supplies it)")
+        version = (TEMPLATE_ROOT / "_meta" / "VERSION").read_text(encoding="utf-8").strip()
+        started = subprocess.run([shell, str(TEMPLATE_ROOT / "_meta" / "brain"), "--version"], env=self.env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertEqual((started.returncode, version in started.stdout), (0, True), started.stdout + started.stderr)
+        if os.name == "nt":  # PowerShell and cmd read no first line: they start the .cmd beside it
+            cmd = subprocess.run([str(TEMPLATE_ROOT / "_meta" / "brain.cmd"), "--version"], env=self.env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual((cmd.returncode, version in cmd.stdout), (0, True), cmd.stdout + cmd.stderr)
 
     def test_the_templates_settings_are_the_managed_ones(self):
         written = json.loads((TEMPLATE_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))

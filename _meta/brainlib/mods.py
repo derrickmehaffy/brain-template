@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import config, paths
+from . import config, oscompat, paths
 from .config import Config
 from .report import BROKEN, GAP, Finding
 
@@ -147,12 +147,12 @@ def sync(root: Path, check: bool = False, dry_run: bool = False) -> Tuple[List[s
                 lines.append(f"BROKEN  {folder.name}: {linked} is a link; sync writes only inside the brain")
                 status = 1
                 continue
-            shutil.rmtree(str(tmp), ignore_errors=True)
+            oscompat.rmtree(str(tmp), ignore_errors=True)
             shutil.copytree(str(kit), str(tmp))
             if dest.is_symlink() or dest.is_file():
                 dest.unlink()
             else:
-                shutil.rmtree(str(dest))
+                oscompat.rmtree(str(dest))
             tmp.rename(dest)
             lines.append(f"copied  {folder.name}")
     if not lines:
@@ -183,7 +183,16 @@ def link(root: Path, names: List[str], dry_run: bool = False) -> Tuple[List[str]
             lines.append(f"would   link {'/'.join(LINKS)}/{name} -> {link_target(name)}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(link_target(name), str(path))
+            try:
+                os.symlink(link_target(name), str(path), target_is_directory=True)
+            except OSError as exc:
+                if not oscompat.WINDOWS:
+                    raise
+                # Windows makes a link only for an account allowed to: Developer Mode gives that to everyone.
+                lines.append(f"BROKEN  {name}: Windows would not make the link ({exc.strerror or exc}); "
+                             + oscompat.DEVELOPER_MODE)
+                status = 1
+                continue
             lines.append(f"linked  {name}: {'/'.join(LINKS)}/{name} -> {link_target(name)}")
     return lines, status
 
@@ -312,6 +321,11 @@ def readiness(home: Path) -> List[Tuple[str, str]]:
             out.append(("ok" if newest >= MIN_VSCODE_DRAW else "note", f"VS Code extension {_dotted(newest)}"
                         + (" runs mods and draws them" if newest >= MIN_VSCODE_DRAW
                            else f" runs mods but draws nothing before {_dotted(MIN_VSCODE_DRAW)}")))
+    if oscompat.WINDOWS:
+        out.append(("ok", "Windows lets this account make links, which a mod is loaded through")
+                   if oscompat.can_link() else
+                   ("note", "Windows does not let this account make links, and a mod is loaded through one: "
+                            + oscompat.DEVELOPER_MODE.replace(", then run this again", "")))
     if "microsoft" in platform.release().lower():
         out.append(("note", "WSL: the desktop app loads no plugins in a WSL session, so mods run only in "
                             "`claude` started in the WSL terminal"))

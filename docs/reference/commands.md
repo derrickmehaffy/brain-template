@@ -1,7 +1,7 @@
 # Commands
 
 Every brain has one command, `_meta/brain`, in standard-library Python 3.9 or newer: no packages, on
-macOS and Linux (on Windows, inside WSL). Claude runs these for you; they are listed here so you can
+macOS, Linux and Windows (in PowerShell or cmd it is `_meta\brain.cmd`; in Git Bash, `_meta/brain`). Claude runs these for you; they are listed here so you can
 see what it is doing. `_meta/brain <command> --help` prints the full options of any of them.
 
 Commands that change something have a rehearsal (`--dry-run`) or are a dry run unless told otherwise.

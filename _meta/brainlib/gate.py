@@ -11,7 +11,6 @@ before the config, the rules or any of the heavier modules are loaded.
 """
 from __future__ import annotations
 
-import errno
 import json
 import os
 import re
@@ -20,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple
 
-from . import globs, paths
+from . import globs, oscompat, paths
 
 if TYPE_CHECKING:  # annotations only; importing these at run time would slow every tool call
     from .config import Config
@@ -1140,17 +1139,17 @@ def _state_base() -> Tuple[Path, int]:
     """This user's state folder and the mode it is made with: `$XDG_RUNTIME_DIR/brain-gate` when that variable
     names a folder the user owns, else `brain-gate-<uid>` in the OS temp folder. Both are the user's alone
     (0700): a folder shared with other accounts would let one of them put state, or a link, in the way."""
-    run = os.environ.get("XDG_RUNTIME_DIR")
+    run = None if oscompat.WINDOWS else os.environ.get("XDG_RUNTIME_DIR")  # Windows has no such folder
     if run:
         try:
             info = os.stat(run)
         except OSError:
             info = None
-        if info is not None and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid():
+        if info is not None and stat.S_ISDIR(info.st_mode) and oscompat.owned_by_user(info):
             return Path(run) / "brain-gate", 0o700
     import tempfile
 
-    return Path(tempfile.gettempdir()) / f"brain-gate-{os.getuid()}", 0o700
+    return Path(tempfile.gettempdir()) / f"brain-gate-{oscompat.user_tag()}", 0o700
 
 
 def _state_dir(root: Path) -> Path:
@@ -1167,9 +1166,7 @@ def _state_path(root: Path, session_id: str) -> Path:
 def _verify_state_dir(folder: Path) -> None:
     """Raise unless `folder` is a real folder (not a link) of this user that nobody else can use: anything
     else could hold state someone forged, or lead a write somewhere else."""
-    info = os.lstat(str(folder))
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        raise PermissionError(errno.EPERM, "not a private folder of this user")
+    oscompat.verify_private_dir(folder)
 
 
 def _read_state(path: Path) -> Dict[str, Any]:

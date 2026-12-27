@@ -169,14 +169,23 @@ last refusal. Use it when a refusal is a surprise: the skill most often ran in a
   - a link to a folder above `.brain` that the same command then writes through (`ln -s . a; ... > a/.brain/...`);
     in a later command the link is there to follow, and the write is refused;
   - `exec 3<> file`, which opens the file for writing on a descriptor;
-  - case-insensitive filesystems: a rule's path matches case-sensitively, so `Docs/Practices/x.md`
-    is not `docs/practices/x.md` to the gate while the disk treats them as one;
+  - a copied folder is looked into one level deep: `cp -R draft/. .` is checked for `draft/scripts`, but
+    not for `draft/docs/practices/x.md`; and of a glob, the first 256 names.
+    What the same command adds to a folder that was already there is not seen either;
+  - rarer spellings of an `env` or `sudo` option: a long one cut short, or escapes inside `env -S`;
+  - a folder changed by an option (`env -C scripts cp a x.py`, `sudo -D`), which is not followed as `cd` is;
   - run-state forgery: which skills ran is kept in `$XDG_RUNTIME_DIR/brain-gate` when that is a
     folder the person owns, else in the OS temporary folder, and a shell can write there. A command
     that runs `gate record`, the hook's own, is refused, but not when another program starts it.
 
-  One case is the opposite of a gap: a command nested more than 32 levels deep (`$(` inside `$(`
-  and so on) cannot be read, so the gate refuses it outright.
+  Letter case is no gap: where the disk ignores it, as macOS does by default, `Docs/Practices/x.md` meets
+  the rule for `docs/practices/**`.
+
+  Two cases are the opposite of a gap, refused outright because the gate cannot see what they write:
+  - a command nested more than 32 levels deep (`$(` inside `$(` and so on);
+  - a copy of a folder's contents or a glob (`cp -R draft/. .`, `cp -R draft/* .`) into the root, or a
+    folder with ruled files below it, when nothing is there yet or the name holds a variable. Make the
+    files first, then copy them in a separate command that names their folder in full.
 - **Only for sessions started at the brain root**, where `.claude/settings.json` is read.
 - **Per session.** Runs are kept in that state folder against the session id; a new session has run
   nothing.

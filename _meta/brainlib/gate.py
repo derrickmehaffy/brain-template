@@ -17,6 +17,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple
 
@@ -168,6 +169,14 @@ def lint_rules(root: Path, cfg: "Config", skills: "List[Skill]") -> "List[Findin
 # -- what a tool call writes ---------------------------------------------------------------------
 
 _WRAPPERS = {"sudo", "env", "command", "nohup", "time", "exec"}
+# Their options that take a value, which may be the next word: one-letter ones, then long ones.
+_WRAPPER_VALUES = {
+    "sudo": ("CDghpRrTtUu", ("--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host",
+                             "--other-user", "--prompt", "--role", "--type", "--user")),
+    "env": ("CPu", ("--chdir", "--unset")),  # and -S, which `_split_string` reads
+    "exec": ("a", ()),
+    "time": ("fo", ("--format", "--output")),
+}
 # Words that open or close a compound command; a command follows them, so they must not hide it.
 _RESERVED = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done", "esac", "!", "{", "}"}
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -183,6 +192,7 @@ MAX_EXPANSIONS = 128  # alternatives one word may brace-expand to
 MAX_BRACE_WORD = 4096  # a longer word, or one with more than MAX_BRACE_GROUPS braces, is taken literally
 MAX_BRACE_GROUPS = 64
 MAX_NESTING = 32  # `$(` inside `$(`: a command nested deeper than this is refused, since it cannot be checked
+UNSEEN = "a copy of files that cannot be seen yet"
 RECORDS = "a command that runs gate record, which only the hook may"
 TOO_DEEP = f"a command nested more than {MAX_NESTING} levels deep"
 # A skill the person starts by typing `/<skill>` may load without a Skill tool call, which the gate never sees.
@@ -713,10 +723,11 @@ _COPIERS = {"cp": "tS", "mv": "tS", "ln": "tS", "install": "tSmog"}
 _LONG_OPTIONS = {"--target-directory": "t", "--suffix": "S", "--mode": "m", "--owner": "o", "--group": "g"}
 
 
-def _copy_operands(name: str, args: List[str]) -> Tuple[Optional[str], bool, List[str]]:
+def _copy_operands(name: str, args: List[str], suffix: bool = True) -> Tuple[Optional[str], bool, List[str]]:
     """(the folder `-t` names, whether `-T` makes the source the destination itself, the operands) of a `cp`,
     `mv`, `ln` or `install`, read as GNU getopt does: options anywhere before `--`, `-t` in a cluster (`-ft DIR`,
-    `-tDIR`), and a long option cut short (`--target DIR`)."""
+    `-tDIR`), and a long option cut short (`--target DIR`). A bare
+    `-S` takes the next word in GNU, and is a flag on macOS: `suffix` says which."""
     into: Optional[str] = None
     whole = False
     operands: List[str] = []
@@ -741,6 +752,8 @@ def _copy_operands(name: str, args: List[str]) -> Tuple[Optional[str], bool, Lis
             value = arg[at + 1:] or None
             whole = whole or "T" in (arg[:at] if at else arg)
         if not letter or letter not in _COPIERS[name]:
+            continue
+        if letter == "S" and value is None and not suffix and not arg.startswith("--"):
             continue
         if value is None and i < len(args):
             value = args[i]
@@ -836,19 +849,60 @@ def _after_chdir(words: List[str], here: Optional[str]) -> Optional[str]:
     return None if here is None else os.path.join(here, path)
 
 
+def _takes_next(option: str, letters: str, long: Tuple[str, ...] = ()) -> bool:
+    """Whether the word after `option` is its value: `-u X`, `-iu X`, `--unset X`; not `-uX` or `--unset=X`."""
+    if option.startswith("--"):
+        return option in long
+    return next((k for k, flag in enumerate(option) if k and flag in letters), 0) == len(option) - 1 > 0
+
+
+def _split_string(words: List[str]) -> Optional[List[str]]:
+    """The words `env` goes on with when `words` starts with its `-S`, whose value is itself split into words
+    (`-S 'cp a b'`, `-iS cp a b`, `--split-string='cp a b'`), or None for any other option."""
+    option, rest = words[0], words[1:]
+    if option.startswith("--"):
+        name, equals, value = option.partition("=")
+        if name != "--split-string":
+            return None
+    else:
+        at = next((k for k, flag in enumerate(option) if k and flag in "CPSu"), 0)
+        if option[at] != "S":
+            return None
+        value = option[at + 1:]
+        equals = value
+    if not equals:
+        value, rest = "".join(rest[:1]), rest[1:]
+    import shlex
+    try:
+        return shlex.split(value) + rest
+    except ValueError:  # an unclosed quote
+        return value.split() + rest
+
+
+def _name(word: str) -> str:
+    """The program `word` runs, without its folder. macOS finds `cp` as `CP` too."""
+    name = word.rsplit("/", 1)[-1]
+    return name.lower() if sys.platform == "darwin" else name
+
+
 def _program(words: List[str]) -> List[str]:
     """`words` from the name of the program that runs: `then cp a b`, `! cp a b`, `X=1 sudo -n cp a b`."""
     i = 0
-    wrapped = False
+    wrapper = ""
     while i < len(words):
         word = words[i]
-        name = word.rsplit("/", 1)[-1]
+        name = _name(word)
         if word in _RESERVED:
             pass
         elif _ASSIGNMENT.match(word) or name in _WRAPPERS:
-            wrapped = wrapped or name in _WRAPPERS
-        elif not (wrapped and word.startswith("-")):
+            wrapper = name if name in _WRAPPERS else wrapper
+        elif not (wrapper and word.startswith("-")):
             break
+        elif wrapper == "env" and _split_string(words[i:]) is not None:
+            words, i = _split_string(words[i:]) or [], 0
+            continue
+        elif _takes_next(word, *_WRAPPER_VALUES.get(wrapper, ("", ()))):
+            i += 1
         i += 1
     return words[i:]
 
@@ -857,11 +911,11 @@ def _records_a_run(words: List[str]) -> bool:
     """Whether one simple command is `_meta/brain gate record`, on its own or through python. Only the words that
     run count: the same words in a quoted text or as another program's arguments are none of the gate's business."""
     words = _program(words)
-    if words and re.match(r"python[0-9.]*$", words[0].rsplit("/", 1)[-1]):
+    if words and re.match(r"python[0-9.]*$", _name(words[0])):
         words = words[1:]
         while words and words[0].startswith("-"):
-            words = words[1:]
-    return bool(words) and words[0].rsplit("/", 1)[-1] == "brain" and words[1:3] == ["gate", "record"]
+            words = words[2 if _takes_next(words[0], "WX", ("--check-hash-based-pycs",)) else 1:]
+    return bool(words) and _name(words[0]) == "brain" and words[1:3] == ["gate", "record"]
 
 
 def _contents(folder: str) -> _Word:
@@ -871,6 +925,20 @@ def _contents(folder: str) -> _Word:
     return word
 
 
+def _copy_targets(name: str, args: List[str], suffix: bool) -> List[_Target]:
+    """What a `cp`, `mv`, `ln` or `install` with `args` writes, moves and links to, `-S` read one way."""
+    into, whole, operands = _copy_operands(name, args, suffix)
+    if into is None and len(operands) >= 2:
+        into = operands.pop()
+    if not into:
+        return []
+    touched = operands if name in ("mv", "ln") else []
+    if name == "ln":  # a symlink's relative target is read from the folder the link is in
+        touched = touched + [os.path.join(where, o) for o in operands for where in (into, os.path.dirname(into))]
+    return ([_Target(into, True, tuple(_contents(o) if whole else o for o in operands))]
+            + [_Target(o, written=False) for o in touched])
+
+
 def _command_targets(words: List[str]) -> List[_Target]:
     """What one simple command writes: `tee` files, the destination of `cp`, `mv`, `ln` and `install`
     (which may be a folder, existing or about to be made, so the sources count too) and the files of `sed -i`.
@@ -878,22 +946,13 @@ def _command_targets(words: List[str]) -> List[_Target]:
     words = _program(words)
     if not words:
         return []
-    name, args = words[0].rsplit("/", 1)[-1], words[1:]
+    name, args = _name(words[0]), words[1:]
     if name == "tee":
         return [_Target(operand) for operand in _operands(args)]
     if name == "install" and any(re.match(r"--directory$|-[^-tSmog]*d", arg) for arg in args):
         return []  # it only makes folders
     if name in _COPIERS:
-        into, whole, operands = _copy_operands(name, args)
-        if into is None and len(operands) >= 2:
-            into = operands.pop()
-        if not into:
-            return []
-        touched = operands if name in ("mv", "ln") else []
-        if name == "ln":  # a symlink's relative target is read from the folder the link is in
-            touched = touched + [os.path.join(where, o) for o in operands for where in (into, os.path.dirname(into))]
-        return ([_Target(into, True, tuple(_contents(o) if whole else o for o in operands))]
-                + [_Target(o, written=False) for o in touched])
+        return list(dict.fromkeys(_copy_targets(name, args, True) + _copy_targets(name, args, False)))
     if name == "rm":
         return [_Target(operand, written=False) for operand in _operands(args)]
     if name == "sed":
@@ -985,11 +1044,25 @@ def bash_targets(command: str) -> List[str]:
     return list(dict.fromkeys(str(target.word) for target in _bash_targets(command)[0] if target.written))
 
 
-def _inside(path: str, base: str) -> Optional[str]:
-    """`path` relative to `base` (slash-separated), or None when it is `base` itself or outside it."""
-    prefix = base.rstrip(os.sep) + os.sep
-    if path.startswith(prefix) and len(path) > len(prefix):
-        return path[len(prefix):].replace(os.sep, "/")
+def _ignores_case(root: Path) -> bool:
+    """Whether the brain's disk takes `_META` for `_meta`, as macOS does unless told otherwise."""
+    try:
+        return os.path.samefile(str(Path(root) / "_meta"), str(Path(root) / "_META"))
+    except OSError:
+        return False
+
+
+def _fold(name: str) -> str:
+    """The form in which two spellings of one name are equal on a disk that ignores case."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
+
+def _inside(path: str, base: str, fold: bool = False) -> Optional[str]:
+    """`path` relative to `base` (slash-separated), "" when it is `base` itself, None when it is outside it."""
+    parts, top = [[part for part in name.split(os.sep) if part] for name in (path, base)]
+    head = parts[:len(top)]
+    if head == top or (fold and [_fold(part) for part in head] == [_fold(part) for part in top]):
+        return "/".join(parts[len(top):])
     return None
 
 
@@ -1009,11 +1082,12 @@ def targets(payload: Any, root: Path) -> List[Tuple[str, bool]]:
     return _targets(payload, root)[0]
 
 
-def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
-    """`targets(payload, root)`, and why the call is refused whatever it writes, or "": TOO_DEEP, RECORDS, or the
-    path of the waiver, its log or their folder when the call would write, replace, move, remove or link to it."""
+def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str, List[str]]:
+    """`targets(payload, root)`; why the call is refused whatever it writes, or "": TOO_DEEP, RECORDS, or the path
+    of the waiver, its log or their folder when the call would write, replace, move, remove or link to it; and the
+    folders ("" for the root) it copies something into that is not there to look at."""
     if not isinstance(payload, dict) or not isinstance(payload.get("tool_input"), dict):
-        return [], ""
+        return [], "", []
     tool_input = payload["tool_input"]
     named = [tool_input.get(key) for key in ("file_path", "notebook_path")]
     raw = [_Target(value) for value in named if isinstance(value, str) and value]
@@ -1023,18 +1097,25 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
         written, refused = _bash_targets(command)
         raw += written
     if not raw:
-        return [], refused
+        return [], refused, []
     cwd = payload.get("cwd")
     base = os.path.abspath(cwd if isinstance(cwd, str) and cwd else os.getcwd())
     roots = [os.path.normpath(os.path.abspath(str(root)))]
     if os.path.realpath(roots[0]) != roots[0]:
         roots.append(os.path.realpath(roots[0]))
+    fold = _ignores_case(root)
     found: Dict[Tuple[str, bool], None] = {}  # an ordered set
     reserved: List[str] = []
+    blind: List[str] = []  # folders that get files which cannot be seen yet
+
+    def special(relative: str) -> str:
+        """The waiver, its log or their folder, when `relative` names it in any spelling the disk takes for it."""
+        same = _fold(relative) if fold else relative
+        return same if same == STATE_FOLDER or same in RESERVED else ""
 
     def keep(entry: Tuple[str, bool]) -> None:
-        if entry[0] in RESERVED:
-            reserved.append(entry[0])
+        if special(entry[0]) in RESERVED:
+            reserved.append(special(entry[0]))
         found.setdefault(entry)
 
     def keep_names(candidate: str, relative: str, written_as_folder: bool, may_be_folder: bool) -> None:
@@ -1069,15 +1150,18 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
                     real = os.path.join(os.path.realpath(parent), name)  # `rm alias` removes the link, not its target
                 except (ValueError, OSError):
                     continue
-                for relative in {_inside(path, top) for path in (os.path.join(parent, name), real) for top in roots}:
-                    if relative == STATE_FOLDER or relative in RESERVED:
-                        reserved.append(relative)
+                for relative in {_inside(path, top, fold) for path in (os.path.join(parent, name), real)
+                                 for top in roots}:
+                    if relative and special(relative):
+                        reserved.append(special(relative))
             continue
         arrivals: List[Tuple[str, bool]] = []  # (name a source gets in the folder, may be a folder itself)
-        unseen = False  # a folder's contents are copied, and it is not there to look into
+        unseen = False  # what is copied cannot be told: a folder's contents or a glob, and nothing is there yet
         for source in target.sources:
             try:
-                for path in _expand_glob(source, here) or [str(source)]:
+                matches = _expand_glob(source, here)
+                unseen = unseen or (_has_glob(source) and not matches)  # `m/*`, with m not there yet
+                for path in matches or [str(source)]:
                     name = os.path.basename(path.rstrip("/"))
                     full = os.path.join(here, os.path.expanduser(path))
                     if name and name not in (".", ".."):
@@ -1101,24 +1185,27 @@ def _targets(payload: Any, root: Path) -> Tuple[List[Tuple[str, bool]], str]:
                     candidates.append(real)
                 for candidate in candidates:
                     for top in roots:
-                        relative = "" if candidate == top else _inside(candidate, top)
+                        relative = _inside(candidate, top, fold)
                         if relative is None:
                             continue
                         is_folder = os.path.isdir(candidate)
                         if relative:
                             keep_names(candidate, relative, written_as_folder, target.folder)
-                        if relative == STATE_FOLDER and target.sources and (
+                        is_state = special(relative) == STATE_FOLDER
+                        if unseen:
+                            blind.append(relative)
+                        if is_state and target.sources and (
                                 unseen or not (is_folder or written_as_folder)):
-                            reserved.append(relative)
-                        if is_folder or relative == STATE_FOLDER:
+                            reserved.append(STATE_FOLDER)
+                        if is_folder or is_state:
                             for name, may_be_folder in arrivals:
                                 inner = f"{relative}/{name}" if relative else name
                                 keep_names(os.path.join(candidate, name), inner, False, may_be_folder)
-                                if inner == STATE_FOLDER:
-                                    reserved.append(inner)
+                                if special(inner) == STATE_FOLDER:
+                                    reserved.append(STATE_FOLDER)
             except (ValueError, OSError):
                 continue
-    return list(found), refused or "".join(reserved[:1])
+    return list(found), refused or "".join(reserved[:1]), blind
 
 
 # -- session state, waivers --------------------------------------------------------------------------
@@ -1326,6 +1413,12 @@ def _record_refusal() -> Dict[str, Any]:
                  "a command is refused. Invoke the skill with the Skill tool and the hook records it.")
 
 
+def _unseen_refusal(rel: str) -> Dict[str, Any]:
+    return _deny(f"skill gate: this copies files that are not there yet, or not named in full, into "
+                 f"{rel or 'the root of the brain'}, where some files need a skill, so the gate cannot see what it "
+                 f"writes. Make them first, then copy them in a separate command that names their folder in full.")
+
+
 def _too_deep_refusal() -> Dict[str, Any]:
     return _deny(f"skill gate: this is {TOO_DEEP} ($(...) or <(...) inside one another), too deep for the gate "
                  f"to see what it writes, so it is refused. Split it into smaller commands, keeping intermediate "
@@ -1418,6 +1511,15 @@ def _decide(root: Path, payload: Any, obligations: List[Obligation]) -> Optional
     return {"systemMessage": " ".join(notices)} if notices else None
 
 
+def _leads_to(folder: str, pattern: str) -> bool:
+    """Whether `pattern` rules something below `folder` without ruling the whole folder."""
+    if not folder:
+        return True
+    parts = pattern.split("/")
+    return (any(globs.match("/".join(parts[:k]), folder) for k in range(1, len(parts)))
+            and not globs.match(pattern, folder + "/"))
+
+
 def check(root: Path, payload: Any) -> Optional[Dict[str, Any]]:
     """The hook answer for one tool call: a refusal, a notice, or None for an ordinary pass.
 
@@ -1425,24 +1527,30 @@ def check(root: Path, payload: Any) -> Optional[Dict[str, Any]]:
     satisfied; the waiver files are refused unconditionally.
     """
     root = Path(root)
-    found, refused = _targets(payload, root)
+    found, refused, blind = _targets(payload, root)
     if refused:  # no skill run or waiver changes these; too deep fails closed, as what it writes cannot be seen
         whole = {TOO_DEEP: _too_deep_refusal, RECORDS: _record_refusal}.get(refused)
         rel, why = ("", refused) if whole else (refused, _RESERVED_WHY)
         state_path = _state_path(root, _session_id(payload))
         _remember_refusal(state_path, _read_state(state_path), rel, [], why)
         return whole() if whole else _reserved_refusal(rel)
-    if not found:
+    if not found and not blind:
         return None
     from . import config
 
     rules, exempt = load_rules(root, config.load(root))
+    same = _fold if _ignores_case(root) else str
+    for folder in blind:
+        if any(_leads_to(same(folder), same(rule.path)) for rule in rules):
+            state_path = _state_path(root, _session_id(payload))
+            _remember_refusal(state_path, _read_state(state_path), folder or ".", [], UNSEEN)
+            return _unseen_refusal(folder)
     obligations: List[Obligation] = []
     matched: Dict[str, List[Rule]] = {}
     for rel, exists in found:
-        if any(globs.match(pattern, rel) for pattern in exempt):
+        if any(globs.match(same(pattern), same(rel)) for pattern in exempt):
             continue
-        matching = [rule for rule in rules if globs.match(rule.path, rel)]
+        matching = [rule for rule in rules if globs.match(same(rule.path), same(rel))]
         matched[rel] = matching
         if rel.endswith("/"):  # the folder form of a name tried before: only its extra rules are new
             matching = [rule for rule in matching if rule not in matched.get(rel[:-1], [])]
@@ -1531,7 +1639,7 @@ def _format_status(info: Dict[str, Any]) -> List[str]:
     else:
         lines.append("waiver: none")
     if refusal and not refusal.get("skills") and refusal.get("why") not in (None, _RESERVED_WHY):
-        lines.append(f"last refusal: {refusal['why']} ({refusal.get('time', '?')})")  # TOO_DEEP, RECORDS
+        lines.append(f"last refusal: {refusal['why']} ({refusal.get('time', '?')})")  # TOO_DEEP, RECORDS, UNSEEN
     elif refusal and not refusal.get("skills"):
         lines.append(f"last refusal: {refusal.get('path', '?')} is reserved for gate waive ({refusal.get('time', '?')})")
     elif refusal:

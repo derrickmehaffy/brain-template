@@ -90,6 +90,13 @@ class SmokeTest(TempDirCase):
         usage = self.run_brain(brain, "usage")
         self.assertRegex(usage.stdout, r"brain-write-skill\s+1\s+last ")
 
+    def check_commands(self, brain, refused, ordinary):
+        """The gate refuses each command of `refused` and lets each of `ordinary` through."""
+        for command in refused + ordinary:
+            with self.subTest(command=command):
+                answer = self.run_brain(brain, "gate", "check", stdin=self.hook_input(brain, "Bash", command=command))
+                self.assertEqual('"deny"' in answer.stdout, command in refused, answer.stdout + answer.stderr)
+
     def test_the_gate_reads_a_command_the_way_the_shell_does(self):
         brain = self.make_brain()
         (brain / ".brain").mkdir(exist_ok=True)
@@ -101,10 +108,38 @@ class SmokeTest(TempDirCase):
         ordinary = ["rm '.brain/gate-w*'", "cp a -- docs/x.md", "cp scripts/x.py -- docs", 'echo "`cat scripts/x.py`"', "git status",
                     "echo 'use `tee scripts/x.py`'", 'grep -n "gate record" docs/x.md', "cat .brain/skill-usage.log",
                     "echo x > .brain/notes", "cp docs/x.md .brain/", "rm -rf build"]
-        for command in refused + ordinary:
-            with self.subTest(command=command):
-                answer = self.run_brain(brain, "gate", "check", stdin=self.hook_input(brain, "Bash", command=command))
-                self.assertEqual('"deny"' in answer.stdout, command in refused, answer.stdout + answer.stderr)
+        self.check_commands(brain, refused, ordinary)
+
+    def test_the_gate_reads_options_that_differ_between_mac_and_gnu(self):
+        brain = self.make_brain()
+        record = "_meta/brain gate record"
+        self.check_commands(brain, refused=[
+            "cp -S a scripts/x.py", "install -S a scripts/x.py", "cp -RS a scripts/x.py",  # macOS: -S is a flag
+            "cp -S .bak a scripts/x.py", "cp a scripts/x.py -S .bak",  # GNU: -S takes a suffix
+            "env -u X cp a scripts/x.py", "sudo -u me cp a scripts/x.py", "env --unset X cp a scripts/x.py",
+            "env -S cp a scripts/x.py", "env -iS 'cp a scripts/x.py'", "env --split-string='cp a' scripts/x.py",
+            "cp -S -t a scripts/x.py", "install -m 755 -S -t a scripts/x.py", "cp -S -t scripts a",  # -t is the suffix in GNU, an option after a flag on macOS
+            f"python3 -W ignore {record}", f"python3 -IX utf8 {record}", f"env -u X {record}",
+        ], ordinary=[
+            "env -S 'cp scripts/x.py' docs/x.md", "cp -S scripts/x.py docs/x.md", "cp scripts/x.py docs/x.md -S .bak", "env -u X cp scripts/x.py docs/x.md",
+            f"python3 -c 'print(1)' {record}", f"python3 docs/x.py {record}", f"sudo -u me grep {record} docs/x.md",
+        ])
+
+    def test_the_gate_ignores_letter_case_where_the_disk_does(self):
+        brain = self.make_brain()
+        commands = ["cp a Scripts/x.py", "echo x > .BRAIN/gate-waiver.json", "echo x > .brain/Gate-Waiver.json",
+                    "rm -rf .Brain", "mv a/gate-waiver.json .BRAIN/", f"cp a '{str(brain).upper()}/scripts/x.py'"]
+        one_file = (brain / "_META").exists()  # macOS as it comes; not Linux
+        self.check_commands(brain, refused=commands if one_file else [], ordinary=[] if one_file else commands)
+
+    def test_the_gate_refuses_a_copy_of_contents_it_cannot_see_yet(self):
+        brain = self.make_brain()
+        (brain / "there").mkdir()
+        (brain / "there" / "x.md").write_text("x\n", encoding="utf-8")
+        self.check_commands(brain, refused=[
+            "mkdir -p m/scripts && echo x > m/scripts/x.py && cp -R m/. .", "cp -R m/. docs", "cp -R m/. .claude/skills/",
+            "cp -R m/* .", "cp m/*.md docs",
+        ], ordinary=["cp -R there/. .", "cp -R there/. docs", "cp there/* docs", "cp m/* work", "cp -R m/. work", "cp -R m/. /tmp/x", "cp m ."])
 
     def test_a_waiver_works_once_and_only_when_it_was_armed(self):
         brain = self.make_brain()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 — 2026-12-27
+
+- The skill gate reads `-S` of `cp` and `install` as macOS does too, where it is a flag: `cp -S SRC scripts/x.py` is checked like the same command without it.
+- The skill gate follows `sudo`, `env`, `exec` and `time` past an option whose value is a separate word (`env -u X cp a scripts/x.py`), reads what `env -S` runs, and follows python past `-W` and `-X`, so `python3 -W ignore _meta/brain gate record` is refused like the plain command.
+- Where the disk ignores letter case, as macOS does by default, so does the skill gate: `Scripts/x.py` meets the rule for `scripts/**`, and `.BRAIN/gate-waiver.json` is reserved like `.brain/gate-waiver.json`. On macOS `CP` is `cp`.
+- A copy of a folder's contents or a glob (`cp -R draft/. .`, `cp -R draft/* .`) into the brain's root, or a folder with ruled files below it, is refused when nothing is there yet or the name holds a variable. Make the files first, then copy them in a separate command that names their folder in full.
+
 ## 0.4.3 — 2026-12-22
 
 - landed: 2026-12-22-gate-record-can-be-faked — a Bash call that runs `_meta/brain gate record` is refused: only the hook notes a skill run. Text that mentions the command is not affected.
